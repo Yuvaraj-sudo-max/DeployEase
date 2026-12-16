@@ -1,0 +1,120 @@
+{% extends "layouts/base.html" %}
+{% block title %}Register Application{% endblock %}
+{% block page_heading %}Register New Application{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-lg-8">
+    <div class="de-card">
+      <form id="createAppForm">
+        <div class="row g-3">
+          <div class="col-md-6">
+            <label class="form-label">Application Name *</label>
+            <input type="text" id="app_name" class="form-control" required placeholder="my-flask-service">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label">Environment *</label>
+            <select id="environment_type" class="form-select">
+              <option value="development">Development</option>
+              <option value="testing">Testing</option>
+              <option value="production">Production</option>
+            </select>
+          </div>
+          <div class="col-12">
+            <label class="form-label">Description</label>
+            <textarea id="description" class="form-control" rows="2"></textarea>
+          </div>
+          <div class="col-md-8">
+            <label class="form-label">GitHub Repository URL *</label>
+            <input type="url" id="repository_url" class="form-control" required placeholder="https://github.com/owner/repo">
+          </div>
+          <div class="col-md-4">
+            <label class="form-label">Default Branch *</label>
+            <input type="text" id="branch_name" class="form-control" value="main" required>
+          </div>
+          <div class="col-md-6">
+            <label class="form-label">Application Type *</label>
+            <select id="deployment_type" class="form-select" required>
+              <option value="flask">Python Flask</option>
+              <option value="nodejs">Node.js</option>
+              <option value="php">PHP</option>
+              <option value="laravel">Laravel</option>
+              <option value="wordpress">WordPress</option>
+            </select>
+          </div>
+          <div class="col-md-6">
+            <label class="form-label">Deployment Template *</label>
+            <select id="template_id" class="form-select" required></select>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label">Application Port</label>
+            <input type="number" id="application_port" class="form-control" placeholder="5000">
+          </div>
+          <div class="col-md-4">
+            <label class="form-label">Entry Point (Flask/Node)</label>
+            <input type="text" id="entry_point" class="form-control" placeholder="app:app">
+          </div>
+          <div class="col-md-4">
+            <label class="form-label">Monthly Budget (USD)</label>
+            <input type="number" step="0.01" id="monthly_budget_usd" class="form-control" placeholder="25.00">
+          </div>
+        </div>
+        <div class="mt-4 d-flex justify-content-end gap-2">
+          <a href="/applications" class="btn btn-outline-secondary">Cancel</a>
+          <button type="submit" class="btn btn-primary">Register Application</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let allTemplates = [];
+
+function syncTemplatesDropdown() {
+  const type = document.getElementById("deployment_type").value;
+  const sel = document.getElementById("template_id");
+  const filtered = allTemplates.filter(t => t.application_type === type);
+  sel.innerHTML = filtered.map(t => `<option value="${t.id}">${DeployEase.escapeHtml(t.template_name)} (v${DeployEase.escapeHtml(t.version)})</option>`).join("");
+  if (filtered.length) {
+    document.getElementById("application_port").value = filtered[0].default_port;
+  }
+}
+
+document.addEventListener("DOMContentLoaded", async () => {
+  const res = await DeployEase.api("/api/v1/templates");
+  allTemplates = res.data.templates;
+  syncTemplatesDropdown();
+  document.getElementById("deployment_type").addEventListener("change", syncTemplatesDropdown);
+});
+
+document.getElementById("createAppForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    const budget = document.getElementById("monthly_budget_usd").value;
+    const port = document.getElementById("application_port").value;
+    const res = await DeployEase.api("/api/v1/applications", {
+      method: "POST",
+      body: {
+        app_name: document.getElementById("app_name").value,
+        description: document.getElementById("description").value,
+        repository_url: document.getElementById("repository_url").value,
+        branch_name: document.getElementById("branch_name").value,
+        deployment_type: document.getElementById("deployment_type").value,
+        template_id: Number(document.getElementById("template_id").value),
+        environment_type: document.getElementById("environment_type").value,
+        application_port: port ? Number(port) : null,
+        entry_point: document.getElementById("entry_point").value || null,
+        monthly_budget_usd: budget ? Number(budget) : null
+      }
+    });
+    DeployEase.toast("Application registered successfully.", "success");
+    window.location.href = `/applications/${res.data.application.id}`;
+  } catch (err) {
+    DeployEase.toast(err.message, "error");
+  }
+});
+</script>
+{% endblock %}

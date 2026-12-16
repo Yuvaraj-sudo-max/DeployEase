@@ -1,0 +1,73 @@
+{% extends "layouts/base.html" %}
+{% block title %}Activity Logs{% endblock %}
+{% block page_heading %}Administrator Audit &amp; Activity Logs{% endblock %}
+
+{% block content %}
+<div class="de-card mb-3">
+  <div class="row g-2 align-items-end">
+    <div class="col-md-4"><label class="form-label small">Activity Type</label>
+      <select id="typeFilter" class="form-select form-select-sm">
+        <option value="">All</option><option value="auth">Auth</option><option value="app">Applications</option><option value="deploy">Deployments</option><option value="rollback">Rollbacks</option><option value="ec2">EC2</option><option value="destroy">Destruction</option><option value="admin">Admin</option>
+      </select>
+    </div>
+    <div class="col-md-4"><label class="form-label small">Status</label>
+      <select id="statusFilter" class="form-select form-select-sm"><option value="">All</option><option value="SUCCESS">SUCCESS</option><option value="FAILED">FAILED</option><option value="DENIED">DENIED</option></select>
+    </div>
+    <div class="col-md-4"><button id="filterBtn" class="btn btn-sm btn-primary">Filter Audit Trail</button></div>
+  </div>
+</div>
+<div class="de-card">
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead><tr><th>Time</th><th>User ID</th><th>Type</th><th>Activity</th><th>IP</th><th>Status</th></tr></thead>
+      <tbody id="auditBody"></tbody>
+    </table>
+  </div>
+  <div class="d-flex justify-content-between align-items-center mt-3 small">
+    <span id="auditPageInfo" class="text-muted"></span>
+    <div class="btn-group btn-group-sm">
+      <button id="auditPrevBtn" class="btn btn-outline-secondary" disabled>Previous</button>
+      <button id="auditNextBtn" class="btn btn-outline-secondary" disabled>Next</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let auditPage = 1;
+
+async function loadAudit(page = 1) {
+  auditPage = page;
+  const params = new URLSearchParams({ page: String(page), per_page: "25" });
+  const t = document.getElementById("typeFilter").value;
+  const s = document.getElementById("statusFilter").value;
+  if (t) params.set("activity_type", t);
+  if (s) params.set("status", s);
+  try {
+    const res = await DeployEase.api(`/api/v1/admin/audit-logs?${params.toString()}`);
+    document.getElementById("auditBody").innerHTML = res.data.logs.length ? res.data.logs.map(l => `
+      <tr>
+        <td class="small">${DeployEase.formatDate(l.created_at)}</td>
+        <td>${l.user_id || "—"}</td>
+        <td><span class="badge text-bg-secondary">${DeployEase.escapeHtml(l.activity_type)}</span></td>
+        <td>${DeployEase.escapeHtml(l.activity)}</td>
+        <td class="small">${DeployEase.escapeHtml(l.ip_address || "—")}</td>
+        <td>${DeployEase.statusBadge(l.activity_status)}</td>
+      </tr>`).join("") : `<tr><td colspan="6" class="text-center text-muted py-4">No audit entries match filters.</td></tr>`;
+
+    const meta = res.meta || { page: 1, pages: 1, total: res.data.logs.length };
+    document.getElementById("auditPageInfo").textContent = `Page ${meta.page} of ${Math.max(1, meta.pages)} (${meta.total} total)`;
+    document.getElementById("auditPrevBtn").disabled = meta.page <= 1;
+    document.getElementById("auditNextBtn").disabled = meta.page >= meta.pages;
+  } catch (err) {
+    DeployEase.toast(err.message, "error");
+  }
+}
+
+document.getElementById("filterBtn").addEventListener("click", () => loadAudit(1));
+document.getElementById("auditPrevBtn").addEventListener("click", () => loadAudit(auditPage - 1));
+document.getElementById("auditNextBtn").addEventListener("click", () => loadAudit(auditPage + 1));
+document.addEventListener("DOMContentLoaded", () => loadAudit(1));
+</script>
+{% endblock %}

@@ -1,0 +1,110 @@
+{% extends "layouts/base.html" %}
+{% block title %}Scheduled Operations{% endblock %}
+{% block page_heading %}Scheduled EC2 Server Management{% endblock %}
+
+{% block content %}
+<div class="row g-3">
+  <div class="col-lg-4">
+    <div class="de-card">
+      <h2 class="h6 fw-bold mb-3">Create Schedule</h2>
+      <form id="schedForm">
+        <div class="mb-2"><label class="form-label small">Application</label><select id="appSel" class="form-select form-select-sm" required></select></div>
+        <div class="row g-2 mb-2">
+          <div class="col"><label class="form-label small">Action</label><select id="taskType" class="form-select form-select-sm"><option value="start">Start EC2</option><option value="stop">Stop EC2</option></select></div>
+          <div class="col"><label class="form-label small">Recurrence</label><select id="schedMode" class="form-select form-select-sm"><option value="once">One-Time</option><option value="weekdays">Weekdays</option><option value="daily">Daily</option><option value="weekly">Weekly</option></select></div>
+        </div>
+        <div class="row g-2 mb-2">
+          <div class="col"><label class="form-label small">Date (for Once)</label><input id="schedDate" type="date" class="form-control form-control-sm"></div>
+          <div class="col"><label class="form-label small">Time</label><input id="schedTime" type="time" class="form-control form-control-sm" value="09:00" required></div>
+        </div>
+        <div class="mb-2"><label class="form-label small">Timezone</label><input id="schedTz" type="text" class="form-control form-control-sm" value="UTC"></div>
+        <div class="form-check mb-3">
+          <input class="form-check-input" type="checkbox" id="authProd">
+          <label class="form-check-label small" for="authProd">Authorize production shutdown (if applicable)</label>
+        </div>
+        <button type="submit" class="btn btn-sm btn-primary w-100">Save Schedule</button>
+      </form>
+    </div>
+  </div>
+  <div class="col-lg-8">
+    <div class="de-card h-100">
+      <h2 class="h6 fw-bold mb-3">Scheduled Tasks</h2>
+      <table class="table table-sm align-middle mb-0">
+        <thead><tr><th>App</th><th>Action</th><th>Mode</th><th>Time</th><th>Status</th><th></th></tr></thead>
+        <tbody id="schedBody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function loadSchedules() {
+  const res = await DeployEase.api("/api/v1/schedules");
+  const tbody = document.getElementById("schedBody");
+  tbody.innerHTML = res.data.schedules.length ? res.data.schedules.map(s => `
+    <tr>
+      <td>${DeployEase.escapeHtml(s.application_name)}</td>
+      <td><span class="badge ${s.task_type === "start" ? "bg-success" : "bg-warning text-dark"}">${DeployEase.escapeHtml(s.task_type)}</span></td>
+      <td>${DeployEase.escapeHtml(s.schedule_mode)}</td>
+      <td class="small">${DeployEase.escapeHtml(s.scheduled_date || "")} ${DeployEase.escapeHtml(s.scheduled_time)} (${DeployEase.escapeHtml(s.timezone)})</td>
+      <td>${DeployEase.statusBadge(s.status)}</td>
+      <td class="text-end">
+        <button class="btn btn-sm btn-outline-secondary tog-sched" data-id="${s.id}">${s.is_enabled ? "Disable" : "Enable"}</button>
+        <button class="btn btn-sm btn-outline-danger del-sched" data-id="${s.id}"><i class="bi bi-trash"></i></button>
+      </td>
+    </tr>`).join("") : `<tr><td colspan="6" class="text-center text-muted py-3">No scheduled tasks configured.</td></tr>`;
+
+  document.querySelectorAll(".tog-sched").forEach(b => b.addEventListener("click", async () => {
+    try {
+      await DeployEase.api(`/api/v1/schedules/${b.dataset.id}/toggle`, { method: "PATCH" });
+      loadSchedules();
+    } catch (err) { DeployEase.toast(err.message, "error"); }
+  }));
+  document.querySelectorAll(".del-sched").forEach(b => b.addEventListener("click", async () => {
+    try {
+      await DeployEase.api(`/api/v1/schedules/${b.dataset.id}`, { method: "DELETE" });
+      loadSchedules();
+    } catch (err) { DeployEase.toast(err.message, "error"); }
+  }));
+}
+
+function syncScheduleDateField() {
+  const mode = document.getElementById("schedMode").value;
+  const dateInput = document.getElementById("schedDate");
+  dateInput.disabled = mode !== "once";
+  dateInput.required = mode === "once";
+}
+
+document.addEventListener("DOMContentLoaded", async () => {
+  try {
+    const res = await DeployEase.api("/api/v1/applications?per_page=100");
+    document.getElementById("appSel").innerHTML = res.data.applications.map(a => `<option value="${a.id}">${DeployEase.escapeHtml(a.app_name)}</option>`).join("");
+    await loadSchedules();
+  } catch (err) { DeployEase.toast(err.message, "error"); }
+  document.getElementById("schedMode").addEventListener("change", syncScheduleDateField);
+  syncScheduleDateField();
+});
+
+document.getElementById("schedForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    await DeployEase.api("/api/v1/schedules", {
+      method: "POST",
+      body: {
+        application_id: Number(document.getElementById("appSel").value),
+        task_type: document.getElementById("taskType").value,
+        schedule_mode: document.getElementById("schedMode").value,
+        scheduled_date: document.getElementById("schedDate").value || null,
+        scheduled_time: document.getElementById("schedTime").value,
+        timezone: document.getElementById("schedTz").value,
+        authorize_production: document.getElementById("authProd").checked
+      }
+    });
+    DeployEase.toast("Schedule created.", "success");
+    loadSchedules();
+  } catch (err) { DeployEase.toast(err.message, "error"); }
+});
+</script>
+{% endblock %}

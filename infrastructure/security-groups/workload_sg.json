@@ -1,0 +1,13 @@
+{
+  "Description": "DeployEase Workload EC2 Security Group Baseline (SSM Primary)",
+  "Rules": {
+    "Ingress": [
+      { "Protocol": "tcp", "FromPort": 80, "ToPort": 80, "Cidr": "0.0.0.0/0", "Description": "Public HTTP application traffic" },
+      { "Protocol": "tcp", "FromPort": 443, "ToPort": 443, "Cidr": "0.0.0.0/0", "Description": "Public HTTPS application traffic" },
+      { "Protocol": "tcp", "FromPort": 22, "ToPort": 22, "Cidr": "<CONTROL_PLANE_IP>/32 (Optional Fallback Only)", "Description": "Omitted when SSM is active; never 0.0.0.0/0" }
+    ],
+    "Egress": [
+      { "Protocol": "-1", "FromPort": 0, "ToPort": 0, "Cidr": "0.0.0.0/0", "Description": "Outbound package repositories, GitHub clone, and SSM endpoints" }
+    ]
+  }
+}

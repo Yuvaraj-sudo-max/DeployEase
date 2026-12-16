@@ -1,0 +1,55 @@
+{% extends "layouts/auth_base.html" %}
+{% block title %}Register{% endblock %}
+{% block auth_content %}
+<h2 class="h5 fw-bold mb-3">Create Developer Account</h2>
+<form id="registerForm" novalidate>
+  <div class="mb-3">
+    <label for="name" class="form-label">Full Name</label>
+    <input type="text" class="form-control" id="name" required minlength="2">
+  </div>
+  <div class="mb-3">
+    <label for="email" class="form-label">Email Address</label>
+    <input type="email" class="form-control" id="email" required>
+  </div>
+  <div class="mb-3">
+    <label for="password" class="form-label">Password</label>
+    <input type="password" class="form-control" id="password" required minlength="8">
+    <div class="form-text">Min 8 chars with uppercase, lowercase, digit, and symbol.</div>
+  </div>
+  <div class="mb-3">
+    <label for="confirm_password" class="form-label">Confirm Password</label>
+    <input type="password" class="form-control" id="confirm_password" required minlength="8">
+  </div>
+  <button id="regBtn" type="submit" class="btn btn-primary w-100 fw-semibold">Register</button>
+</form>
+<hr class="my-4">
+<p class="text-center small text-muted mb-0">
+  Already have an account? <a href="/login" class="text-decoration-none fw-semibold">Sign in</a>
+</p>
+{% endblock %}
+{% block scripts %}
+<script>
+document.getElementById("registerForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const btn = document.getElementById("regBtn");
+  btn.disabled = true;
+  try {
+    await DeployEase.api("/api/v1/auth/register", {
+      method: "POST",
+      body: {
+        name: document.getElementById("name").value,
+        email: document.getElementById("email").value,
+        password: document.getElementById("password").value,
+        confirm_password: document.getElementById("confirm_password").value
+      }
+    });
+    DeployEase.toast("Registration successful! Please sign in.", "success");
+    setTimeout(() => { window.location.href = "/login"; }, 1200);
+  } catch (err) {
+    DeployEase.toast(err.message, "error");
+  } finally {
+    btn.disabled = false;
+  }
+});
+</script>
+{% endblock %}

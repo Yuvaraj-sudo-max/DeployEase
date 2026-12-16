@@ -1,0 +1,98 @@
+# DeployEase — Smart AWS Application Deployment and Management Platform
+
+**DeployEase** is a centralized, web-based AWS application deployment and management platform built with **Python (Flask)**, **MySQL**, **AWS Boto3**, and **Bootstrap 5 / Chart.js**. It enables developers to register applications, connect GitHub repositories, validate configurations, provision AWS EC2 infrastructure, deploy across five predefined technology stacks, monitor application health, manage environment variables, estimate EC2 costs, schedule start/stop operations, roll back deployments, and safely tear down environments from a single control plane.
+
+---
+
+## Key Capabilities (19 SRS Functional Modules)
+
+1. **User Authentication & Authorization (RBAC)** — Registration, login/logout, secure password hashing, password reset, session security, and separated `Administrator` / `Developer` permissions.
+2. **Dashboard & Analytics** — Operational metrics, deployment success rate, EC2 state counts, cost overview, Chart.js analytics, and `Today` / `Last 7 Days` / `Last 30 Days` / `Custom` date filters.
+3. **Application Registration & Management** — CRUD for applications, repository/branch bindings, template selection, port configuration, and lifecycle status tracking.
+4. **GitHub Repository Integration** — URL & accessibility validation, public and encrypted-token private repo support, branch listing, commit metadata lookup, and isolated cloning on target EC2 hosts.
+5. **Deployment Template Management** — Idempotent, versioned deployment stacks for **PHP**, **Laravel**, **Python Flask**, **Node.js**, and **WordPress**, plus Admin template management and custom overrides.
+6. **Pre-Deployment Validation** — Automated checks (`PASSED`, `WARNING`, `FAILED`) for GitHub repo/branch, required entry-point & dependency files, ports, env vars, and AWS IAM/region readiness before provisioning.
+7. **AWS Infrastructure Provisioning** — Boto3 EC2 provisioning, Security Group automation, IMDSv2 enforcement, User Data bootstrap, and standardized resource tagging (`Project`, `Application`, `Environment`, `Owner`, `DeploymentId`).
+8. **Automated Deployment Engine** — Asynchronous, database-backed job queue executing full lifecycle states (`PENDING` → `VALIDATING` → `PROVISIONING` → `INSTALLING` → `DEPLOYING` → `HEALTH_CHECKING` → `RUNNING` / `FAILED` / `ROLLING_BACK` / `ROLLED_BACK`).
+9. **Environment Configuration Manager** — Encrypted storage (Fernet / AWS KMS) for application environment variables, masked secret UI, validation, and redeployment propagation.
+10. **Deployment History & Comparison** — Searchable/filterable deployment records and side-by-side comparison of commit IDs, branches, templates, instance types, statuses, and config diffs.
+11. **One-Click Deployment Rollback** — Deterministic restoration of code version and deployment environment snapshot, service restart, health verification, and rollback audit history.
+12. **Deployment Logs & Notifications** — Multi-stage structured logs (`INFO`, `WARNING`, `ERROR`, `SUCCESS`), live polling, log export, and actionable dashboard notifications.
+13. **Application Health Monitoring** — Periodic HTTP availability probes (`30–60s` configurable interval), response status/latency tracking, and health history.
+14. **Server & Application Management** — Independent EC2 lifecycle controls (`start`, `stop`, `reboot`) and application service controls (`start`, `stop`, `restart`, `redeploy`).
+15. **AWS Cost Estimation** — Region- and instance-type-aware hourly, daily, and monthly EC2 cost estimates with budget/long-running instance warnings (explicitly excluding EBS, data transfer, and taxes).
+16. **Scheduled Server Management** — Timezone-aware, duplicate-safe scheduled EC2 start/stop operations with production protection rules.
+17. **AWS Resource Management** — Inventory of platform-managed EC2 instances and Security Groups, tag/application mappings, and unused resource detection.
+18. **User Activity Tracking** — Comprehensive administrator audit trail across logins, deployments, config changes, rollbacks, EC2 actions, and deletions.
+19. **Environment Destruction** — Ownership- and dependency-checked teardown of EC2 instances and unused Security Groups while preserving historical deployment and audit records.
+
+---
+
+## Technology Stack
+
+| Layer | Technology |
+| :--- | :--- |
+| **Backend Web Framework** | Python 3.11+, Flask, Flask-Login, Flask-WTF / CSRF, Flask-Migrate |
+| **ORM & Database** | Flask-SQLAlchemy, MySQL 8.x (PyMySQL) |
+| **Background Execution** | Dedicated `worker.py` with MySQL-backed job queue (`SELECT ... FOR UPDATE SKIP LOCKED` / atomic lease locking) |
+| **Cloud SDK & Remote Ops** | AWS Boto3 (EC2, IAM/STS, SSM Run Command with secured SSH fallback) |
+| **Frontend** | HTML5, CSS3, Bootstrap 5, Vanilla ES6+ JavaScript, Chart.js |
+| **Target Workload Stacks** | Apache, Nginx, Gunicorn, PM2, PHP, Composer/Laravel, Python/Flask, Node.js, WordPress |
+| **Testing** | Pytest, `unittest`, Moto / Boto3 integration harnesses |
+
+---
+
+## Target Repository Structure
+
+```text
+backend/
+  app/
+    __init__.py          # Flask application factory
+    config.py            # Environment configs (dev/test/prod)
+    extensions.py        # SQLAlchemy, Migrate, LoginManager, CSRF, Limiter
+    models/              # SQLAlchemy ORM models (12 SRS + supporting tables)
+    routes/              # Blueprint routes (auth, web views, REST API v1)
+    services/            # Business logic (AWS, GitHub, Deployment, Validation, Cost, Rollback)
+    repositories/        # Data-access helpers
+    schemas/             # Request/response validation schemas
+    middleware/          # RBAC decorators, security headers, error handlers
+    utils/               # Crypto, logging, SSH/SSM transport, pagination
+    tasks/               # Background deployment, health monitor, and scheduler workers
+    templates/           # Jinja2 base layouts and 24 application pages
+    static/              # Built/served CSS, JS, and brand assets
+  migrations/            # Alembic / Flask-Migrate scripts
+  tests/                 # Unit, integration, security, and AWS tests
+  requirements.txt
+  wsgi.py                # Gunicorn entrypoint
+  worker.py              # Background worker & scheduler entrypoint
+frontend/                # Source CSS, JS, icons, and design-system tokens
+deployment/
+  templates/             # Idempotent deploy scripts: flask/, nodejs/, php/, laravel/, wordpress/
+  scripts/               # Common target-host helpers
+  aws/                   # Control-plane EC2 production setup scripts
+infrastructure/
+  iam/                   # Least-privilege IAM policies (control plane & workload roles)
+  ec2/                   # User Data templates
+  security-groups/       # Security Group baseline specs
+docs/                    # Architecture diagrams and supplementary guides
+```
+
+---
+
+## Documentation Index
+
+* [ARCHITECTURE.md](ARCHITECTURE.md) — System components, remote execution, async job engine, state machine, and diagrams.
+* [DATABASE_DESIGN.md](DATABASE_DESIGN.md) — Complete MySQL ER schema, SRS tables, supporting tables, indexes, and deletion rules.
+* [API_DOCUMENTATION.md](API_DOCUMENTATION.md) — REST API endpoints, payloads, RBAC rules, and error codes.
+* [SECURITY.md](SECURITY.md) — Threat model, credential handling, encryption, network isolation, and OWASP controls.
+* [AWS_DEPLOYMENT.md](AWS_DEPLOYMENT.md) — Production EC2 hosting guide for the DeployEase control plane.
+* [INSTALLATION_GUIDE.md](INSTALLATION_GUIDE.md) — Local development setup and migration commands.
+* [USER_GUIDE.md](USER_GUIDE.md) & [ADMIN_GUIDE.md](ADMIN_GUIDE.md) — Developer and Administrator operational guides.
+* [TESTING.md](TESTING.md), [TEST_RESULTS.md](TEST_RESULTS.md) & [SECURITY_TESTING.md](SECURITY_TESTING.md) — QA suite and verification report.
+* [IMPLEMENTATION_ROADMAP.md](IMPLEMENTATION_ROADMAP.md) — Stage 0 inspection findings, SRS gap resolutions, and 19-module Requirements Traceability Matrix.
+
+---
+
+## License
+
+This project is licensed under the **MIT License** — see the [LICENSE](LICENSE) file for details.

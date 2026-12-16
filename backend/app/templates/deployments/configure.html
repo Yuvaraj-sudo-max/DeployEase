@@ -1,0 +1,131 @@
+{% extends "layouts/base.html" %}
+{% block title %}Deploy Application{% endblock %}
+{% block page_heading %}Deployment Configuration &amp; Validation{% endblock %}
+
+{% block content %}
+<div class="row g-3">
+  <div class="col-lg-5">
+    <div class="de-card">
+      <h2 class="h6 fw-bold mb-3">Target AWS EC2 Configuration</h2>
+      <div class="mb-3">
+        <label class="form-label small">Application *</label>
+        <select id="appSelect" class="form-select"></select>
+      </div>
+      <div class="mb-3">
+        <label class="form-label small">Branch</label>
+        <input id="branchInput" type="text" class="form-control" value="main">
+      </div>
+      <div class="row g-2 mb-3">
+        <div class="col-md-6">
+          <label class="form-label small">AWS Region</label>
+          <select id="regionSelect" class="form-select">
+            <option value="us-east-1">us-east-1</option>
+            <option value="us-west-2">us-west-2</option>
+            <option value="ap-south-1">ap-south-1</option>
+            <option value="eu-west-1">eu-west-1</option>
+          </select>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label small">EC2 Instance Type</label>
+          <select id="instanceTypeSelect" class="form-select">
+            <option value="t3.micro">t3.micro</option>
+            <option value="t2.micro">t2.micro</option>
+            <option value="t3.small">t3.small</option>
+            <option value="t3.medium">t3.medium</option>
+          </select>
+        </div>
+      </div>
+      <div class="mb-3">
+        <label class="form-label small">EBS Storage (GB)</label>
+        <input id="storageInput" type="number" class="form-control" value="20" min="8" max="500">
+      </div>
+      <div class="d-flex gap-2">
+        <button id="runValidateBtn" class="btn btn-outline-primary w-50">Run Validation</button>
+        <button id="deployNowBtn" class="btn btn-primary w-50" disabled>Deploy to AWS</button>
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-7">
+    <div class="de-card h-100">
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <h2 class="h6 fw-bold mb-0">Pre-Deployment Validation Results</h2>
+        <span id="overallBadge"></span>
+      </div>
+      <div id="validationList" class="small text-muted">Click "Run Validation" to verify GitHub repository, entry files, ports, and AWS IAM readiness before provisioning.</div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let apps = [];
+
+async function init() {
+  const res = await DeployEase.api("/api/v1/applications?per_page=100");
+  apps = res.data.applications;
+  const sel = document.getElementById("appSelect");
+  sel.innerHTML = apps.map(a => `<option value="${a.id}">${DeployEase.escapeHtml(a.app_name)} (${DeployEase.escapeHtml(a.deployment_type)})</option>`).join("");
+  const qApp = new URLSearchParams(window.location.search).get("app_id");
+  if (qApp) sel.value = qApp;
+  const sync = () => {
+    const found = apps.find(a => a.id == sel.value);
+    if (found) document.getElementById("branchInput").value = found.branch_name;
+    document.getElementById("deployNowBtn").disabled = true;
+  };
+  sel.addEventListener("change", sync);
+  sync();
+}
+
+document.getElementById("runValidateBtn").addEventListener("click", async () => {
+  const appId = document.getElementById("appSelect").value;
+  if (!appId) return;
+  try {
+    const res = await DeployEase.api(`/api/v1/applications/${appId}/validate`, {
+      method: "POST",
+      body: {
+        region: document.getElementById("regionSelect").value,
+        instance_type: document.getElementById("instanceTypeSelect").value,
+        storage_gb: Number(document.getElementById("storageInput").value),
+        branch: document.getElementById("branchInput").value
+      }
+    });
+    const d = res.data;
+    document.getElementById("overallBadge").innerHTML = DeployEase.statusBadge(d.overall_status);
+    document.getElementById("validationList").innerHTML = d.checks.map(c => `
+      <div class="border-bottom py-2 d-flex justify-content-between align-items-start gap-2">
+        <div>
+          <strong>${DeployEase.escapeHtml(c.check)}</strong>: ${DeployEase.escapeHtml(c.message)}
+          ${c.suggestion ? `<div class="text-muted">${DeployEase.escapeHtml(c.suggestion)}</div>` : ""}
+        </div>
+        ${DeployEase.statusBadge(c.status)}
+      </div>`).join("");
+    document.getElementById("deployNowBtn").disabled = !d.can_deploy;
+  } catch (err) {
+    DeployEase.toast(err.message, "error");
+  }
+});
+
+document.getElementById("deployNowBtn").addEventListener("click", async () => {
+  const appId = document.getElementById("appSelect").value;
+  try {
+    const res = await DeployEase.api(`/api/v1/applications/${appId}/deploy`, {
+      method: "POST",
+      body: {
+        region: document.getElementById("regionSelect").value,
+        instance_type: document.getElementById("instanceTypeSelect").value,
+        storage_gb: Number(document.getElementById("storageInput").value),
+        branch: document.getElementById("branchInput").value,
+        idempotency_key: `ui-${appId}-${Date.now()}`
+      }
+    });
+    DeployEase.toast("Deployment queued!", "success");
+    window.location.href = `/deployments/${res.data.deployment_id}`;
+  } catch (err) {
+    DeployEase.toast(err.message, "error");
+  }
+});
+
+document.addEventListener("DOMContentLoaded", init);
+</script>
+{% endblock %}

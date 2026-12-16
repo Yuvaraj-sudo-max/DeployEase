@@ -1,0 +1,207 @@
+{% extends "layouts/base.html" %}
+{% block title %}Dashboard{% endblock %}
+{% block page_heading %}Operations Dashboard &amp; Analytics{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+  <div class="btn-group" role="group" aria-label="Date range filter">
+    <button class="btn btn-sm btn-outline-primary range-btn" data-range="today">Today</button>
+    <button class="btn btn-sm btn-outline-primary range-btn" data-range="7d">Last 7 Days</button>
+    <button class="btn btn-sm btn-primary range-btn" data-range="30d">Last 30 Days</button>
+    <button class="btn btn-sm btn-outline-primary range-btn" data-range="custom">Custom</button>
+  </div>
+  <div id="customRangeInputs" class="d-none align-items-center gap-2">
+    <input type="date" id="startDate" class="form-control form-control-sm">
+    <input type="date" id="endDate" class="form-control form-control-sm">
+    <button id="applyCustomBtn" class="btn btn-sm btn-primary">Apply</button>
+  </div>
+  <div class="d-flex gap-2">
+    <a href="/applications/new" class="btn btn-sm btn-outline-primary"><i class="bi bi-plus-lg"></i> Register App</a>
+    <a href="/deploy" class="btn btn-sm btn-primary"><i class="bi bi-rocket-takeoff"></i> Deploy</a>
+  </div>
+</div>
+
+<!-- KPI Row -->
+<div class="row g-3 mb-4">
+  <div class="col-6 col-md-3">
+    <div class="de-card">
+      <div class="de-kpi-label">Registered Apps</div>
+      <div id="kpiApps" class="de-kpi-value mt-1">—</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="de-card">
+      <div class="de-kpi-label">Success Rate</div>
+      <div id="kpiRate" class="de-kpi-value mt-1 text-success">—</div>
+      <small class="text-muted"><span id="kpiSucc">0</span> ok / <span id="kpiFail">0</span> fail</small>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="de-card">
+      <div class="de-kpi-label">EC2 Instances</div>
+      <div id="kpiEc2" class="de-kpi-value mt-1">—</div>
+      <small class="text-muted"><span id="kpiRunning">0</span> running, <span id="kpiStopped">0</span> stopped</small>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="de-card">
+      <div class="de-kpi-label">Est. AWS Cost</div>
+      <div id="kpiCost" class="de-kpi-value mt-1 text-primary">$0.00</div>
+      <small class="text-muted">Projected: <span id="kpiMonthly">$0.00</span>/mo</small>
+    </div>
+  </div>
+</div>
+
+<!-- Secondary Overview & Health -->
+<div class="row g-3 mb-4">
+  <div class="col-lg-8">
+    <div class="de-card h-100">
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <h2 class="h6 fw-bold mb-0">Deployment Trend</h2>
+        <span class="badge text-bg-light border">Active Deployments: <span id="kpiActive">0</span></span>
+      </div>
+      <canvas id="trendChart" height="110"></canvas>
+    </div>
+  </div>
+  <div class="col-lg-4">
+    <div class="de-card h-100">
+      <h2 class="h6 fw-bold mb-3">Application Stack Distribution</h2>
+      <canvas id="distChart" height="170"></canvas>
+      <hr>
+      <div class="d-flex justify-content-between small">
+        <span><span class="badge bg-success">Healthy</span> <strong id="hOk">0</strong></span>
+        <span><span class="badge bg-danger">Unhealthy</span> <strong id="hBad">0</strong></span>
+        <span><span class="badge bg-secondary">Unknown</span> <strong id="hUnk">0</strong></span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Recent Activities -->
+<div class="de-card">
+  <div class="d-flex justify-content-between align-items-center mb-3">
+    <h2 class="h6 fw-bold mb-0">Recent Platform Activities</h2>
+    <span class="small text-muted">Managed Resources: <strong id="kpiResources">0</strong></span>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead>
+        <tr>
+          <th>Time</th>
+          <th>Category</th>
+          <th>Activity</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody id="recentActivitiesBody">
+        <tr><td colspan="4"><div class="de-skeleton"></div></td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let trendChart = null;
+let distChart = null;
+let activeRange = "30d";
+
+async function loadDashboard() {
+  let url = `/api/v1/dashboard/summary?range=${encodeURIComponent(activeRange)}`;
+  if (activeRange === "custom") {
+    const s = document.getElementById("startDate").value;
+    const e = document.getElementById("endDate").value;
+    if (!s || !e) return;
+    url += `&start=${encodeURIComponent(s)}&end=${encodeURIComponent(e)}`;
+  }
+
+  try {
+    const res = await DeployEase.api(url);
+    const d = res.data;
+    const ov = d.overview;
+    document.getElementById("kpiApps").textContent = ov.total_applications;
+    document.getElementById("kpiRate").textContent = `${ov.deployment_success_rate}%`;
+    document.getElementById("kpiSucc").textContent = ov.successful_deployments;
+    document.getElementById("kpiFail").textContent = ov.failed_deployments;
+    document.getElementById("kpiActive").textContent = ov.active_deployments;
+    document.getElementById("kpiEc2").textContent = ov.running_ec2_instances + ov.stopped_ec2_instances;
+    document.getElementById("kpiRunning").textContent = ov.running_ec2_instances;
+    document.getElementById("kpiStopped").textContent = ov.stopped_ec2_instances;
+    document.getElementById("kpiResources").textContent = ov.managed_resources;
+    document.getElementById("kpiCost").textContent = `$${Number(ov.estimated_total_cost_usd).toFixed(2)}`;
+    document.getElementById("kpiMonthly").textContent = `$${Number(ov.estimated_monthly_cost_usd).toFixed(2)}`;
+
+    document.getElementById("hOk").textContent = d.health_summary.healthy;
+    document.getElementById("hBad").textContent = d.health_summary.unhealthy;
+    document.getElementById("hUnk").textContent = d.health_summary.unknown;
+
+    const tbody = document.getElementById("recentActivitiesBody");
+    if (!d.recent_activities.length) {
+      tbody.innerHTML = `<tr><td colspan="4" class="text-center text-muted py-4">No activities in selected range.</td></tr>`;
+    } else {
+      tbody.innerHTML = d.recent_activities.map(a => `
+        <tr>
+          <td class="small text-muted">${DeployEase.formatDate(a.created_at)}</td>
+          <td><span class="badge text-bg-secondary">${DeployEase.escapeHtml(a.activity_type)}</span></td>
+          <td>${DeployEase.escapeHtml(a.activity)}</td>
+          <td>${DeployEase.statusBadge(a.status)}</td>
+        </tr>`).join("");
+    }
+
+    renderCharts(d.charts);
+  } catch (err) {
+    DeployEase.toast(err.message, "error");
+  }
+}
+
+function renderCharts(charts) {
+  const trendCtx = document.getElementById("trendChart");
+  if (trendChart) trendChart.destroy();
+  trendChart = new Chart(trendCtx, {
+    type: "bar",
+    data: {
+      labels: charts.deployment_trend.labels.length ? charts.deployment_trend.labels : ["No Data"],
+      datasets: [
+        { label: "Successful", data: charts.deployment_trend.success, backgroundColor: "#16a34a" },
+        { label: "Failed", data: charts.deployment_trend.failed, backgroundColor: "#dc2626" }
+      ]
+    },
+    options: { responsive: true, scales: { y: { beginAtZero: true, ticks: { precision: 0 } } } }
+  });
+
+  const distCtx = document.getElementById("distChart");
+  if (distChart) distChart.destroy();
+  distChart = new Chart(distCtx, {
+    type: "doughnut",
+    data: {
+      labels: charts.app_distribution.labels.length ? charts.app_distribution.labels : ["None"],
+      datasets: [{
+        data: charts.app_distribution.counts.length ? charts.app_distribution.counts : [1],
+        backgroundColor: ["#2563eb", "#0ea5e9", "#16a34a", "#d97706", "#6366f1"]
+      }]
+    },
+    options: { responsive: true }
+  });
+}
+
+document.querySelectorAll(".range-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".range-btn").forEach(b => {
+      b.classList.remove("btn-primary");
+      b.classList.add("btn-outline-primary");
+    });
+    btn.classList.add("btn-primary");
+    btn.classList.remove("btn-outline-primary");
+    activeRange = btn.dataset.range;
+    const customBox = document.getElementById("customRangeInputs");
+    customBox.classList.toggle("d-none", activeRange !== "custom");
+    customBox.classList.toggle("d-flex", activeRange === "custom");
+    if (activeRange !== "custom") loadDashboard();
+  });
+});
+
+document.getElementById("applyCustomBtn").addEventListener("click", loadDashboard);
+document.addEventListener("DOMContentLoaded", loadDashboard);
+</script>
+{% endblock %}

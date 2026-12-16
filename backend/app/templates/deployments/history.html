@@ -1,0 +1,84 @@
+{% extends "layouts/base.html" %}
+{% block title %}Deployment History{% endblock %}
+{% block page_heading %}Deployment History{% endblock %}
+
+{% block content %}
+<div class="de-card mb-3">
+  <div class="row g-2 align-items-end">
+    <div class="col-md-4"><label class="form-label small">Application</label><select id="appFilter" class="form-select form-select-sm"><option value="">All Applications</option></select></div>
+    <div class="col-md-4"><label class="form-label small">Status</label>
+      <select id="statusFilter" class="form-select form-select-sm">
+        <option value="">All</option><option value="RUNNING">RUNNING</option><option value="FAILED">FAILED</option><option value="ROLLED_BACK">ROLLED_BACK</option><option value="PENDING">PENDING</option>
+      </select>
+    </div>
+    <div class="col-md-4"><button id="applyFilterBtn" class="btn btn-sm btn-primary">Filter History</button></div>
+  </div>
+</div>
+
+<div class="de-card">
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead><tr><th>ID</th><th>Application</th><th>Branch / Commit</th><th>Instance</th><th>Date</th><th>Duration</th><th>Status</th><th></th></tr></thead>
+      <tbody id="historyBody"></tbody>
+    </table>
+  </div>
+  <div class="d-flex justify-content-between align-items-center mt-3 small">
+    <span id="histPageInfo" class="text-muted"></span>
+    <div class="btn-group btn-group-sm">
+      <button id="histPrevBtn" class="btn btn-outline-secondary" disabled>Previous</button>
+      <button id="histNextBtn" class="btn btn-outline-secondary" disabled>Next</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let histPage = 1;
+
+async function loadHistory(page = 1) {
+  histPage = page;
+  const params = new URLSearchParams({ page: String(page), per_page: "15" });
+  const appId = document.getElementById("appFilter").value;
+  const st = document.getElementById("statusFilter").value;
+  if (appId) params.set("application_id", appId);
+  if (st) params.set("status", st);
+  try {
+    const res = await DeployEase.api(`/api/v1/deployments?${params.toString()}`);
+    const tbody = document.getElementById("historyBody");
+    tbody.innerHTML = res.data.deployments.length ? res.data.deployments.map(d => `
+      <tr>
+        <td>#${d.id}</td>
+        <td>${DeployEase.escapeHtml(d.application_name)}</td>
+        <td class="small">${DeployEase.escapeHtml(d.branch)} · <code>${DeployEase.escapeHtml((d.commit_id || "—").slice(0,8))}</code></td>
+        <td class="small">${DeployEase.escapeHtml(d.instance_id || "—")} (${DeployEase.escapeHtml(d.instance_type)})</td>
+        <td class="small">${DeployEase.formatDate(d.deployed_at)}</td>
+        <td>${d.deployment_duration !== null ? d.deployment_duration + "s" : "—"}</td>
+        <td>${DeployEase.statusBadge(d.deployment_status)}</td>
+        <td><a href="/deployments/${d.id}" class="btn btn-sm btn-outline-primary">Details</a></td>
+      </tr>`).join("") : `<tr><td colspan="8" class="text-center text-muted py-4">No deployments recorded yet.</td></tr>`;
+
+    const meta = res.meta || { page: 1, pages: 1, total: res.data.deployments.length };
+    document.getElementById("histPageInfo").textContent = `Page ${meta.page} of ${Math.max(1, meta.pages)} (${meta.total} total)`;
+    document.getElementById("histPrevBtn").disabled = meta.page <= 1;
+    document.getElementById("histNextBtn").disabled = meta.page >= meta.pages;
+  } catch (err) {
+    DeployEase.toast(err.message, "error");
+  }
+}
+
+document.addEventListener("DOMContentLoaded", async () => {
+  try {
+    const appsRes = await DeployEase.api("/api/v1/applications?per_page=100");
+    const sel = document.getElementById("appFilter");
+    appsRes.data.applications.forEach(a => sel.insertAdjacentHTML("beforeend", `<option value="${a.id}">${DeployEase.escapeHtml(a.app_name)}</option>`));
+  } catch (err) {
+    DeployEase.toast(err.message, "error");
+  }
+  document.getElementById("applyFilterBtn").addEventListener("click", () => loadHistory(1));
+  document.getElementById("histPrevBtn").addEventListener("click", () => loadHistory(histPage - 1));
+  document.getElementById("histNextBtn").addEventListener("click", () => loadHistory(histPage + 1));
+  loadHistory(1);
+});
+</script>
+{% endblock %}

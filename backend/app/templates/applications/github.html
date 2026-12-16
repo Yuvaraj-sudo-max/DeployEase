@@ -1,0 +1,137 @@
+{% extends "layouts/base.html" %}
+{% block title %}GitHub Integration{% endblock %}
+{% block page_heading %}GitHub Repository Integration{% endblock %}
+
+{% block content %}
+<div class="row g-3">
+  <div class="col-lg-6">
+    <div class="de-card">
+      <h2 class="h6 fw-bold mb-3">Connect &amp; Validate Repository</h2>
+      <div class="mb-3">
+        <label class="form-label small">Application</label>
+        <select id="appSelect" class="form-select"></select>
+      </div>
+      <div class="mb-3">
+        <label class="form-label small">Repository URL</label>
+        <input type="url" id="repoUrl" class="form-control" placeholder="https://github.com/owner/repo">
+      </div>
+      <div class="form-check mb-2">
+        <input class="form-check-input" type="checkbox" id="isPrivate">
+        <label class="form-check-label small" for="isPrivate">Private Repository</label>
+      </div>
+      <div class="mb-3">
+        <label class="form-label small">Personal Access Token (encrypted at rest)</label>
+        <input type="password" id="patInput" class="form-control" placeholder="ghp_... (leave blank for public repos)">
+      </div>
+      <div class="d-flex gap-2">
+        <button id="validateBtn" class="btn btn-outline-primary">Validate URL</button>
+        <button id="connectBtn" class="btn btn-primary">Save &amp; Connect</button>
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-6">
+    <div class="de-card h-100">
+      <h2 class="h6 fw-bold mb-3">Branches &amp; Latest Commit</h2>
+      <div class="mb-3 d-flex gap-2">
+        <select id="branchSelect" class="form-select"></select>
+        <button id="loadBranchesBtn" class="btn btn-outline-secondary">Fetch Branches</button>
+      </div>
+      <div id="commitInfoBox" class="small text-muted">Select an application and fetch branches to inspect commits.</div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let apps = [];
+
+async function init() {
+  try {
+    const res = await DeployEase.api("/api/v1/applications?per_page=100");
+    apps = res.data.applications;
+    const sel = document.getElementById("appSelect");
+    if (!apps.length) {
+      sel.innerHTML = `<option value="">No applications registered</option>`;
+      return;
+    }
+    sel.innerHTML = apps.map(a => `<option value="${a.id}">${DeployEase.escapeHtml(a.app_name)}</option>`).join("");
+    const qApp = new URLSearchParams(window.location.search).get("app_id");
+    if (qApp) sel.value = qApp;
+    const syncUrl = () => {
+      const app = apps.find(a => a.id == sel.value);
+      if (app) document.getElementById("repoUrl").value = app.repository_url;
+    };
+    sel.addEventListener("change", syncUrl);
+    syncUrl();
+  } catch (err) {
+    DeployEase.toast(err.message, "error");
+  }
+}
+
+async function loadSelectedBranchCommit() {
+  const appId = document.getElementById("appSelect").value;
+  const branch = document.getElementById("branchSelect").value;
+  if (!appId || !branch) return;
+  try {
+    const cRes = await DeployEase.api(`/api/v1/applications/${appId}/github/commits?branch=${encodeURIComponent(branch)}`);
+    const c = cRes.data.commit;
+    document.getElementById("commitInfoBox").innerHTML = `<strong>SHA:</strong> <code>${DeployEase.escapeHtml(c.sha)}</code><br><strong>Author:</strong> ${DeployEase.escapeHtml(c.author)}<br><strong>Message:</strong> ${DeployEase.escapeHtml(c.message)}`;
+  } catch (err) {
+    DeployEase.toast(err.message, "error");
+  }
+}
+
+document.getElementById("validateBtn").addEventListener("click", async () => {
+  try {
+    const res = await DeployEase.api("/api/v1/github/validate", {
+      method: "POST",
+      body: {
+        repository_url: document.getElementById("repoUrl").value,
+        access_token: document.getElementById("patInput").value || null
+      }
+    });
+    DeployEase.toast(`Verified ${res.data.repository.full_name} (default: ${res.data.repository.default_branch})`, "success");
+  } catch (err) {
+    DeployEase.toast(err.message, "error");
+  }
+});
+
+document.getElementById("connectBtn").addEventListener("click", async () => {
+  const appId = document.getElementById("appSelect").value;
+  if (!appId) return DeployEase.toast("Register an application first.", "warning");
+  try {
+    const res = await DeployEase.api(`/api/v1/applications/${appId}/github/connect`, {
+      method: "POST",
+      body: {
+        repository_url: document.getElementById("repoUrl").value,
+        is_private: document.getElementById("isPrivate").checked,
+        access_token: document.getElementById("patInput").value || null
+      }
+    });
+    DeployEase.toast(`Connected ${res.data.repo_owner}/${res.data.repo_name}`, "success");
+    document.getElementById("patInput").value = "";
+  } catch (err) {
+    DeployEase.toast(err.message, "error");
+  }
+});
+
+document.getElementById("loadBranchesBtn").addEventListener("click", async () => {
+  const appId = document.getElementById("appSelect").value;
+  if (!appId) return DeployEase.toast("Register an application first.", "warning");
+  try {
+    const res = await DeployEase.api(`/api/v1/applications/${appId}/github/branches`);
+    const branchSel = document.getElementById("branchSelect");
+    branchSel.innerHTML = res.data.branches.map(b => `<option value="${DeployEase.escapeHtml(b.name)}">${DeployEase.escapeHtml(b.name)}</option>`).join("");
+    if (res.data.branches.length) {
+      await loadSelectedBranchCommit();
+    }
+  } catch (err) {
+    DeployEase.toast(err.message, "error");
+  }
+});
+
+document.getElementById("branchSelect").addEventListener("change", loadSelectedBranchCommit);
+document.addEventListener("DOMContentLoaded", init);
+</script>
+{% endblock %}

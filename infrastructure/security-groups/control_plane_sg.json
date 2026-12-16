@@ -1,0 +1,13 @@
+{
+  "Description": "DeployEase Control-Plane Security Group Baseline",
+  "Rules": {
+    "Ingress": [
+      { "Protocol": "tcp", "FromPort": 80, "ToPort": 80, "Cidr": "0.0.0.0/0", "Description": "HTTP redirect to HTTPS" },
+      { "Protocol": "tcp", "FromPort": 443, "ToPort": 443, "Cidr": "0.0.0.0/0", "Description": "HTTPS web dashboard" },
+      { "Protocol": "tcp", "FromPort": 22, "ToPort": 22, "Cidr": "<ADMIN_IP>/32", "Description": "Restricted Admin SSH (never 0.0.0.0/0)" }
+    ],
+    "Egress": [
+      { "Protocol": "-1", "FromPort": 0, "ToPort": 0, "Cidr": "0.0.0.0/0", "Description": "Outbound AWS API, GitHub, and HTTP health checks" }
+    ]
+  }
+}

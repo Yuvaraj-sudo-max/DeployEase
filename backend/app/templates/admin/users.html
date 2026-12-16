@@ -1,0 +1,89 @@
+{% extends "layouts/base.html" %}
+{% block title %}User Management{% endblock %}
+{% block page_heading %}User, Role &amp; Application Access Management{% endblock %}
+
+{% block content %}
+<div class="de-card mb-4">
+  <h2 class="h6 fw-bold mb-3">Platform Users</h2>
+  <table class="table table-hover align-middle mb-0">
+    <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Last Login</th><th>Actions</th></tr></thead>
+    <tbody id="usersBody"></tbody>
+  </table>
+</div>
+
+<div class="de-card">
+  <h2 class="h6 fw-bold mb-3">Grant Developer Application Access</h2>
+  <form id="permForm" class="row g-2 align-items-end">
+    <div class="col-md-4"><label class="form-label small">Application</label><select id="permAppSel" class="form-select form-select-sm" required></select></div>
+    <div class="col-md-4"><label class="form-label small">User</label><select id="permUserSel" class="form-select form-select-sm" required></select></div>
+    <div class="col-md-2"><label class="form-label small">Level</label>
+      <select id="permLevelSel" class="form-select form-select-sm"><option value="view">view</option><option value="deploy" selected>deploy</option><option value="manage">manage</option></select>
+    </div>
+    <div class="col-md-2"><button type="submit" class="btn btn-sm btn-primary w-100">Grant Access</button></div>
+  </form>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function loadUsers() {
+  const [usersRes, appsRes] = await Promise.all([
+    DeployEase.api("/api/v1/admin/users"),
+    DeployEase.api("/api/v1/applications?per_page=100")
+  ]);
+
+  document.getElementById("permUserSel").innerHTML = usersRes.data.users
+    .map(u => `<option value="${u.id}">${DeployEase.escapeHtml(u.name)} (${DeployEase.escapeHtml(u.email)})</option>`).join("");
+  document.getElementById("permAppSel").innerHTML = appsRes.data.applications
+    .map(a => `<option value="${a.id}">${DeployEase.escapeHtml(a.app_name)}</option>`).join("");
+
+  document.getElementById("usersBody").innerHTML = usersRes.data.users.map(u => `
+    <tr>
+      <td>${DeployEase.escapeHtml(u.name)}</td>
+      <td>${DeployEase.escapeHtml(u.email)}</td>
+      <td><span class="badge text-bg-primary text-uppercase">${DeployEase.escapeHtml(u.role)}</span></td>
+      <td>${u.is_active ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-danger">Disabled</span>'}</td>
+      <td class="small">${DeployEase.formatDate(u.last_login_at)}</td>
+      <td class="d-flex gap-2">
+        <button class="btn btn-sm btn-outline-secondary role-btn" data-id="${u.id}" data-role="${u.role === "admin" ? "developer" : "admin"}">Make ${u.role === "admin" ? "Developer" : "Admin"}</button>
+        <button class="btn btn-sm ${u.is_active ? "btn-outline-danger" : "btn-outline-success"} active-btn" data-id="${u.id}" data-active="${!u.is_active}">${u.is_active ? "Disable" : "Enable"}</button>
+      </td>
+    </tr>`).join("");
+
+  document.querySelectorAll(".role-btn").forEach(b => b.addEventListener("click", async () => {
+    try {
+      await DeployEase.api(`/api/v1/admin/users/${b.dataset.id}`, { method: "PATCH", body: { role: b.dataset.role } });
+      DeployEase.toast("User role updated.", "success");
+      loadUsers();
+    } catch (e) { DeployEase.toast(e.message, "error"); }
+  }));
+  document.querySelectorAll(".active-btn").forEach(b => b.addEventListener("click", async () => {
+    try {
+      await DeployEase.api(`/api/v1/admin/users/${b.dataset.id}`, { method: "PATCH", body: { is_active: b.dataset.active === "true" } });
+      DeployEase.toast("User status updated.", "success");
+      loadUsers();
+    } catch (e) { DeployEase.toast(e.message, "error"); }
+  }));
+}
+
+document.getElementById("permForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const appId = document.getElementById("permAppSel").value;
+  if (!appId) return DeployEase.toast("No application selected.", "warning");
+  try {
+    await DeployEase.api(`/api/v1/admin/applications/${appId}/permissions`, {
+      method: "POST",
+      body: {
+        user_id: Number(document.getElementById("permUserSel").value),
+        access_level: document.getElementById("permLevelSel").value
+      }
+    });
+    DeployEase.toast("Application access permission granted.", "success");
+  } catch (err) {
+    DeployEase.toast(err.message, "error");
+  }
+});
+
+document.addEventListener("DOMContentLoaded", loadUsers);
+</script>
+{% endblock %}

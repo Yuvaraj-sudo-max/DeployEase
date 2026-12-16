@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="DeployEase Logo">
+  <defs>
+    <linearGradient id="deGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#2563eb"/>
+      <stop offset="100%" stop-color="#0ea5e9"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#deGrad)"/>
+  <path d="M22 42h22a9 9 0 0 0 1.4-17.9A13 13 0 0 0 20 22a10 10 0 0 0 2 20z" fill="#ffffff" opacity="0.95"/>
+  <path d="M32 23v14m0-14l-5 5m5-5l5 5" stroke="#1d4ed8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+</svg>

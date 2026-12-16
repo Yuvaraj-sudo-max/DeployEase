@@ -1,0 +1,60 @@
+{% extends "layouts/base.html" %}
+{% block title %}EC2 &amp; Service Management{% endblock %}
+{% block page_heading %}Server &amp; Application Controls{% endblock %}
+
+{% block content %}
+<div class="de-card">
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead><tr><th>Application</th><th>EC2 Instance</th><th>Public IP</th><th>Status</th><th>App Service</th><th>EC2 Host</th></tr></thead>
+      <tbody id="serversBody"></tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function loadServers() {
+  const res = await DeployEase.api("/api/v1/applications?per_page=100");
+  const tbody = document.getElementById("serversBody");
+  tbody.innerHTML = res.data.applications.length ? res.data.applications.map(a => `
+    <tr>
+      <td><a href="/applications/${a.id}" class="fw-semibold text-decoration-none">${DeployEase.escapeHtml(a.app_name)}</a></td>
+      <td><code>${DeployEase.escapeHtml(a.instance_id || "Not deployed")}</code></td>
+      <td>${DeployEase.escapeHtml(a.public_ip || "—")}</td>
+      <td>${DeployEase.statusBadge(a.current_status)}</td>
+      <td>
+        <div class="btn-group btn-group-sm">
+          <button class="btn btn-outline-success act-svc" data-id="${a.id}" data-act="start" ${!a.instance_id ? "disabled" : ""}>Start</button>
+          <button class="btn btn-outline-warning act-svc" data-id="${a.id}" data-act="restart" ${!a.instance_id ? "disabled" : ""}>Restart</button>
+          <button class="btn btn-outline-danger act-svc" data-id="${a.id}" data-act="stop" ${!a.instance_id ? "disabled" : ""}>Stop</button>
+        </div>
+      </td>
+      <td>
+        <div class="btn-group btn-group-sm">
+          <button class="btn btn-outline-primary act-ec2" data-id="${a.id}" data-act="start" ${!a.instance_id ? "disabled" : ""}>Start EC2</button>
+          <button class="btn btn-outline-secondary act-ec2" data-id="${a.id}" data-act="stop" ${!a.instance_id ? "disabled" : ""}>Stop EC2</button>
+          <button class="btn btn-outline-dark act-ec2" data-id="${a.id}" data-act="reboot" ${!a.instance_id ? "disabled" : ""}>Reboot</button>
+        </div>
+      </td>
+    </tr>`).join("") : `<tr><td colspan="6" class="text-center text-muted py-4">No applications available.</td></tr>`;
+
+  document.querySelectorAll(".act-svc").forEach(b => b.addEventListener("click", async () => {
+    try {
+      const r = await DeployEase.api(`/api/v1/applications/${b.dataset.id}/service/${b.dataset.act}`, { method: "POST" });
+      DeployEase.toast(r.data.message, "success");
+      loadServers();
+    } catch (e) { DeployEase.toast(e.message, "error"); }
+  }));
+  document.querySelectorAll(".act-ec2").forEach(b => b.addEventListener("click", async () => {
+    try {
+      const r = await DeployEase.api(`/api/v1/applications/${b.dataset.id}/ec2/${b.dataset.act}`, { method: "POST" });
+      DeployEase.toast(`EC2 ${b.dataset.act}: ${r.data.ec2.state}`, "success");
+      loadServers();
+    } catch (e) { DeployEase.toast(e.message, "error"); }
+  }));
+}
+document.addEventListener("DOMContentLoaded", loadServers);
+</script>
+{% endblock %}

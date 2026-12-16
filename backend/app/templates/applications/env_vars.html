@@ -1,0 +1,105 @@
+{% extends "layouts/base.html" %}
+{% block title %}Environment Variables{% endblock %}
+{% block page_heading %}Environment Configuration Manager{% endblock %}
+
+{% block content %}
+<div class="row g-3">
+  <div class="col-lg-5">
+    <div class="de-card">
+      <h2 class="h6 fw-bold mb-3">Add or Update Variable</h2>
+      <div class="mb-3"><label class="form-label small">Application</label><select id="appSel" class="form-select"></select></div>
+      <form id="envForm">
+        <div class="mb-2"><label class="form-label small">Variable Name</label><input id="varName" class="form-control" placeholder="APP_ENV" required></div>
+        <div class="mb-2"><label class="form-label small">Variable Value</label><input id="varValue" type="password" class="form-control" required></div>
+        <div class="form-check mb-3">
+          <input class="form-check-input" type="checkbox" id="isSensitive" checked>
+          <label class="form-check-label small" for="isSensitive">Sensitive (mask and encrypt at rest)</label>
+        </div>
+        <div class="d-flex gap-2">
+          <button type="submit" class="btn btn-primary w-50">Save Variable</button>
+          <button type="button" id="applyEnvBtn" class="btn btn-outline-success w-50">Apply &amp; Restart</button>
+        </div>
+      </form>
+    </div>
+  </div>
+  <div class="col-lg-7">
+    <div class="de-card h-100">
+      <h2 class="h6 fw-bold mb-3">Configured Variables</h2>
+      <table class="table table-sm align-middle mb-0">
+        <thead><tr><th>Key</th><th>Value</th><th>Sensitive</th><th></th></tr></thead>
+        <tbody id="envTableBody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function loadEnvVars() {
+  const appId = document.getElementById("appSel").value;
+  if (!appId) return;
+  const res = await DeployEase.api(`/api/v1/applications/${appId}/env`);
+  const tbody = document.getElementById("envTableBody");
+  tbody.innerHTML = res.data.variables.length ? res.data.variables.map(v => `
+    <tr>
+      <td><code>${DeployEase.escapeHtml(v.variable_name)}</code></td>
+      <td><code>${DeployEase.escapeHtml(v.value)}</code></td>
+      <td>${v.is_sensitive ? '<span class="badge bg-warning text-dark">Masked</span>' : '<span class="badge bg-light text-dark border">Plain</span>'}</td>
+      <td><button class="btn btn-sm btn-outline-danger del-var" data-id="${v.id}"><i class="bi bi-trash"></i></button></td>
+    </tr>`).join("") : `<tr><td colspan="4" class="text-muted text-center py-3">No environment variables configured.</td></tr>`;
+
+  document.querySelectorAll(".del-var").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      try {
+        await DeployEase.api(`/api/v1/applications/${appId}/env/${btn.dataset.id}`, { method: "DELETE" });
+        DeployEase.toast("Variable deleted.", "success");
+        loadEnvVars();
+      } catch (err) { DeployEase.toast(err.message, "error"); }
+    });
+  });
+}
+
+document.addEventListener("DOMContentLoaded", async () => {
+  try {
+    const res = await DeployEase.api("/api/v1/applications?per_page=100");
+    const sel = document.getElementById("appSel");
+    sel.innerHTML = res.data.applications.map(a => `<option value="${a.id}">${DeployEase.escapeHtml(a.app_name)}</option>`).join("");
+    const qApp = new URLSearchParams(window.location.search).get("app_id");
+    if (qApp) sel.value = qApp;
+    sel.addEventListener("change", loadEnvVars);
+    loadEnvVars();
+  } catch (err) { DeployEase.toast(err.message, "error"); }
+});
+
+document.getElementById("envForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const appId = document.getElementById("appSel").value;
+  try {
+    await DeployEase.api(`/api/v1/applications/${appId}/env`, {
+      method: "POST",
+      body: {
+        variable_name: document.getElementById("varName").value,
+        variable_value: document.getElementById("varValue").value,
+        is_sensitive: document.getElementById("isSensitive").checked
+      }
+    });
+    document.getElementById("varValue").value = "";
+    DeployEase.toast("Environment variable saved securely.", "success");
+    loadEnvVars();
+  } catch (err) {
+    DeployEase.toast(err.message, "error");
+  }
+});
+
+document.getElementById("applyEnvBtn").addEventListener("click", async () => {
+  const appId = document.getElementById("appSel").value;
+  try {
+    const res = await DeployEase.api(`/api/v1/applications/${appId}/env/apply`, { method: "POST" });
+    DeployEase.toast(res.data.message, "success");
+  } catch (err) {
+    DeployEase.toast(err.message, "error");
+  }
+});
+</script>
+{% endblock %}

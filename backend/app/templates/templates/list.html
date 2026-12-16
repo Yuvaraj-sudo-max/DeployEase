@@ -1,0 +1,196 @@
+{% extends "layouts/base.html" %}
+{% block title %}Deployment Templates{% endblock %}
+{% block page_heading %}Deployment Template Engine{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <p class="text-muted small mb-0">Predefined idempotent AWS EC2 deployment stacks.</p>
+  {% if current_user.is_admin %}
+  <button class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#newTplModal"><i class="bi bi-plus-lg"></i> Custom Template</button>
+  document.getElementById("editTplForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const tplId = document.getElementById("editTplId").value;
+  try {
+    await DeployEase.api(`/api/v1/templates/${tplId}`, {
+      method: "PUT",
+      body: {
+        template_name: document.getElementById("editTplName").value,
+        default_port: Number(document.getElementById("editTplPort").value),
+        version: document.getElementById("editTplVersion").value,
+        description: document.getElementById("editTplDesc").value
+      }
+    });
+    bootstrap.Modal.getInstance(document.getElementById("editTplModal")).hide();
+    DeployEase.toast("Template updated.", "success");
+    loadTemplates();
+  } catch (err) {
+    DeployEase.toast(err.message, "error");
+  }
+});
+{% endif %}
+</div>
+
+<div id="templatesGrid" class="row g-3"></div>
+
+{% if current_user.is_admin %}
+<div class="modal fade" id="newTplModal" tabindex="-1">
+  <div class="modal-dialog">
+    <form id="newTplForm" class="modal-content">
+      <div class="modal-header"><h5 class="modal-title">Create Custom Template</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+      <div class="modal-body">
+        <div class="mb-2"><label class="form-label small">Template Name</label><input id="tplName" class="form-control form-control-sm" required></div>
+        <div class="mb-2"><label class="form-label small">Stack Type</label>
+          <select id="tplType" class="form-select form-select-sm"><option value="flask">Flask</option><option value="nodejs">Node.js</option><option value="php">PHP</option><option value="laravel">Laravel</option><option value="wordpress">WordPress</option></select>
+        </div>
+        <div class="mb-2"><label class="form-label small">Script Path</label><input id="tplScript" class="form-control form-control-sm" value="deployment/templates/flask/deploy.sh" required></div>
+        <div class="row g-2 mb-2">
+          <div class="col"><label class="form-label small">Default Port</label><input id="tplPort" type="number" class="form-control form-control-sm" value="5000"></div>
+          <div class="col"><label class="form-label small">Version</label><input id="tplVersion" class="form-control form-control-sm" value="1.0.0"></div>
+        </div>
+        <div class="mb-2"><label class="form-label small">Description</label><textarea id="tplDesc" class="form-control form-control-sm"></textarea></div>
+      </div>
+      <div class="modal-footer"><button type="submit" class="btn btn-sm btn-primary">Save Template</button></div>
+    </form>
+  </div>
+</div>
+<div class="modal fade" id="editTplModal" tabindex="-1">
+  <div class="modal-dialog">
+    <form id="editTplForm" class="modal-content">
+      <div class="modal-header"><h5 class="modal-title">Edit Template</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+      <div class="modal-body">
+        <input type="hidden" id="editTplId">
+        <div class="mb-2"><label class="form-label small">Template Name</label><input id="editTplName" class="form-control form-control-sm" required></div>
+        <div class="row g-2 mb-2">
+          <div class="col"><label class="form-label small">Default Port</label><input id="editTplPort" type="number" class="form-control form-control-sm" required></div>
+          <div class="col"><label class="form-label small">Version</label><input id="editTplVersion" class="form-control form-control-sm" required></div>
+        </div>
+        <div class="mb-2"><label class="form-label small">Description</label><textarea id="editTplDesc" class="form-control form-control-sm"></textarea></div>
+      </div>
+      <div class="modal-footer"><button type="submit" class="btn btn-sm btn-primary">Save Changes</button></div>
+    </form>
+  </div>
+</div>
+document.getElementById("editTplForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const tplId = document.getElementById("editTplId").value;
+  try {
+    await DeployEase.api(`/api/v1/templates/${tplId}`, {
+      method: "PUT",
+      body: {
+        template_name: document.getElementById("editTplName").value,
+        default_port: Number(document.getElementById("editTplPort").value),
+        version: document.getElementById("editTplVersion").value,
+        description: document.getElementById("editTplDesc").value
+      }
+    });
+    bootstrap.Modal.getInstance(document.getElementById("editTplModal")).hide();
+    DeployEase.toast("Template updated.", "success");
+    loadTemplates();
+  } catch (err) {
+    DeployEase.toast(err.message, "error");
+  }
+});
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+const IS_ADMIN = {{ "true" if current_user.is_admin else "false" }};
+
+async function loadTemplates() {
+  const res = await DeployEase.api("/api/v1/templates");
+  const grid = document.getElementById("templatesGrid");
+  grid.innerHTML = res.data.templates.map(t => `
+    <div class="col-md-6 col-lg-4">
+      <div class="de-card h-100 d-flex flex-column justify-content-between">
+        <div>
+          <div class="d-flex justify-content-between align-items-start mb-2">
+            <span class="badge text-bg-primary text-uppercase">${DeployEase.escapeHtml(t.application_type)}</span>
+            <span class="badge ${t.status === "enabled" ? "bg-success" : "bg-secondary"}">${DeployEase.escapeHtml(t.status)}</span>
+          </div>
+          <h3 class="h6 fw-bold">${DeployEase.escapeHtml(t.template_name)}</h3>
+          <p class="small text-muted">${DeployEase.escapeHtml(t.description || "")}</p>
+        </div>
+        <div class="border-top pt-2 mt-2 d-flex justify-content-between align-items-center small">
+          <span>v${DeployEase.escapeHtml(t.version)} · Port ${t.default_port}</span>
+          ${IS_ADMIN ? `<div class="d-flex gap-1"><button class="btn btn-sm btn-outline-primary edit-tpl" data-id="${t.id}">Edit</button><button class="btn btn-sm btn-outline-secondary toggle-tpl" data-id="${t.id}" data-next="${t.status === "enabled" ? "disabled" : "enabled"}">${t.status === "enabled" ? "Disable" : "Enable"}</button></div>` : ""}
+        </div>
+      </div>
+    </div>`).join("");
+
+  document.querySelectorAll(".edit-tpl").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const tpl = res.data.templates.find(item => item.id == btn.dataset.id);
+      if (!tpl) return;
+      document.getElementById("editTplId").value = tpl.id;
+      document.getElementById("editTplName").value = tpl.template_name;
+      document.getElementById("editTplPort").value = tpl.default_port;
+      document.getElementById("editTplVersion").value = tpl.version;
+      document.getElementById("editTplDesc").value = tpl.description || "";
+      new bootstrap.Modal(document.getElementById("editTplModal")).show();
+    });
+  });
+
+  document.querySelectorAll(".toggle-tpl").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      try {
+        await DeployEase.api(`/api/v1/templates/${btn.dataset.id}/status`, {
+          method: "PATCH",
+          body: { status: btn.dataset.next }
+        });
+        DeployEase.toast("Template status updated.", "success");
+        loadTemplates();
+      } catch (err) {
+        DeployEase.toast(err.message, "error");
+      }
+    });
+  });
+}
+
+{% if current_user.is_admin %}
+document.getElementById("newTplForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    await DeployEase.api("/api/v1/templates", {
+      method: "POST",
+      body: {
+        template_name: document.getElementById("tplName").value,
+        application_type: document.getElementById("tplType").value,
+        script_path: document.getElementById("tplScript").value,
+        default_port: Number(document.getElementById("tplPort").value),
+        version: document.getElementById("tplVersion").value,
+        description: document.getElementById("tplDesc").value
+      }
+    });
+    bootstrap.Modal.getInstance(document.getElementById("newTplModal")).hide();
+    DeployEase.toast("Template created.", "success");
+    loadTemplates();
+  } catch (err) {
+    DeployEase.toast(err.message, "error");
+  }
+});
+document.getElementById("editTplForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const tplId = document.getElementById("editTplId").value;
+  try {
+    await DeployEase.api(`/api/v1/templates/${tplId}`, {
+      method: "PUT",
+      body: {
+        template_name: document.getElementById("editTplName").value,
+        default_port: Number(document.getElementById("editTplPort").value),
+        version: document.getElementById("editTplVersion").value,
+        description: document.getElementById("editTplDesc").value
+      }
+    });
+    bootstrap.Modal.getInstance(document.getElementById("editTplModal")).hide();
+    DeployEase.toast("Template updated.", "success");
+    loadTemplates();
+  } catch (err) {
+    DeployEase.toast(err.message, "error");
+  }
+});
+{% endif %}
+
+document.addEventListener("DOMContentLoaded", loadTemplates);
+</script>
+{% endblock %}

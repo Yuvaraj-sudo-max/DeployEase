@@ -1,0 +1,61 @@
+{% extends "layouts/base.html" %}
+{% block title %}Application Monitoring{% endblock %}
+{% block page_heading %}Application Health Monitoring{% endblock %}
+
+{% block content %}
+<div class="de-card mb-3 d-flex justify-content-between align-items-center">
+  <div class="d-flex align-items-center gap-2">
+    <label class="form-label mb-0 small">Application:</label>
+    <select id="appSel" class="form-select form-select-sm" style="width:240px"></select>
+  </div>
+  <button id="probeBtn" class="btn btn-sm btn-primary"><i class="bi bi-activity"></i> Run HTTP Probe Now</button>
+</div>
+<div class="de-card">
+  <div id="healthSummary" class="mb-3"></div>
+  <table class="table table-sm mb-0">
+    <thead><tr><th>Checked At</th><th>Status</th><th>HTTP Code</th><th>Latency</th><th>Detail</th></tr></thead>
+    <tbody id="healthBody"></tbody>
+  </table>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function loadHealth() {
+  const appId = document.getElementById("appSel").value;
+  if (!appId) return;
+  const res = await DeployEase.api(`/api/v1/applications/${appId}/health`);
+  const d = res.data;
+  document.getElementById("healthSummary").innerHTML = `
+    <strong>${DeployEase.escapeHtml(d.application_name)}</strong> ·
+    ${DeployEase.statusBadge(d.health_status)} ·
+    HTTP: ${d.response_status || "—"} ·
+    Latency: ${d.response_time_ms ? d.response_time_ms + " ms" : "—"} ·
+    Last Checked: ${DeployEase.formatDate(d.last_checked_at)}`;
+  document.getElementById("healthBody").innerHTML = d.history.length
+    ? d.history.map(h => `<tr><td class="small">${DeployEase.formatDate(h.checked_at)}</td><td>${DeployEase.statusBadge(h.health_status)}</td><td>${h.response_status || "—"}</td><td>${h.response_time_ms ? h.response_time_ms + " ms" : "—"}</td><td class="small text-muted">${DeployEase.escapeHtml(h.error_detail || "OK")}</td></tr>`).join("")
+    : `<tr><td colspan="5" class="text-center text-muted py-3">No health checks recorded yet.</td></tr>`;
+}
+
+document.addEventListener("DOMContentLoaded", async () => {
+  try {
+    const res = await DeployEase.api("/api/v1/applications?per_page=100");
+    const sel = document.getElementById("appSel");
+    sel.innerHTML = res.data.applications.map(a => `<option value="${a.id}">${DeployEase.escapeHtml(a.app_name)}</option>`).join("");
+    sel.addEventListener("change", loadHealth);
+    loadHealth();
+  } catch (err) { DeployEase.toast(err.message, "error"); }
+});
+
+document.getElementById("probeBtn").addEventListener("click", async () => {
+  const appId = document.getElementById("appSel").value;
+  try {
+    await DeployEase.api(`/api/v1/applications/${appId}/health/check`, { method: "POST" });
+    DeployEase.toast("Health probe completed.", "info");
+    loadHealth();
+  } catch (err) {
+    DeployEase.toast(err.message, "error");
+  }
+});
+</script>
+{% endblock %}

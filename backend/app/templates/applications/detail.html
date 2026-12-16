@@ -1,0 +1,241 @@
+{% extends "layouts/base.html" %}
+{% block title %}Application Details{% endblock %}
+{% block page_heading %}Application Overview &amp; Lifecycle{% endblock %}
+
+{% block content %}
+<div id="appDetailContainer" class="mb-4"><div class="de-card"><div class="de-skeleton"></div></div></div>
+
+<div class="row g-3 mb-4">
+  <div class="col-md-6">
+    <div class="de-card h-100">
+      <h2 class="h6 fw-bold mb-3">Application Service Controls</h2>
+      <p class="small text-muted">Manage the application service process independently from the EC2 host.</p>
+      <div class="d-flex flex-wrap gap-2">
+        <button class="btn btn-sm btn-success svc-btn" data-action="start"><i class="bi bi-play-fill"></i> Start App</button>
+        <button class="btn btn-sm btn-warning svc-btn" data-action="restart"><i class="bi bi-arrow-repeat"></i> Restart App</button>
+        <button class="btn btn-sm btn-outline-danger svc-btn" data-action="stop"><i class="bi bi-stop-fill"></i> Stop App</button>
+        <button class="btn btn-sm btn-primary svc-btn" data-action="redeploy"><i class="bi bi-cloud-upload"></i> Redeploy</button>
+      </div>
+    </div>
+  </div>
+  <div class="col-md-6">
+    <div class="de-card h-100">
+      <h2 class="h6 fw-bold mb-3">AWS EC2 Instance Controls</h2>
+      <p class="small text-muted">Control the underlying AWS EC2 instance or safely destroy the environment.</p>
+      <div class="d-flex flex-wrap gap-2">
+        <button class="btn btn-sm btn-outline-success ec2-btn" data-action="start">Start EC2</button>
+        <button class="btn btn-sm btn-outline-warning ec2-btn" data-action="reboot">Reboot EC2</button>
+        <button class="btn btn-sm btn-outline-secondary ec2-btn" data-action="stop">Stop EC2</button>
+        <button id="openDestroyBtn" class="btn btn-sm btn-danger ms-auto"><i class="bi bi-trash"></i> Destroy Environment</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="de-card">
+  <h2 class="h6 fw-bold mb-3">Recent Deployments</h2>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead><tr><th>ID</th><th>Branch</th><th>Commit</th><th>Instance</th><th>Status</th><th>Duration</th><th></th></tr></thead>
+      <tbody id="recentDepsBody"></tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Edit Application Modal -->
+<div class="modal fade" id="editAppModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog">
+    <form id="editAppForm" class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title">Edit Application Settings</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="mb-2"><label class="form-label small">Branch</label><input id="editBranch" class="form-control form-control-sm" required></div>
+        <div class="row g-2 mb-2">
+          <div class="col"><label class="form-label small">Port</label><input id="editPort" type="number" class="form-control form-control-sm"></div>
+          <div class="col"><label class="form-label small">Health Interval (sec)</label><input id="editInterval" type="number" min="30" max="300" class="form-control form-control-sm"></div>
+        </div>
+        <div class="mb-2"><label class="form-label small">Health Check Path</label><input id="editHealthPath" class="form-control form-control-sm"></div>
+        <div class="mb-2"><label class="form-label small">Entry Point</label><input id="editEntryPoint" class="form-control form-control-sm"></div>
+        <div class="mb-2"><label class="form-label small">Monthly Budget (USD)</label><input id="editBudget" type="number" step="0.01" class="form-control form-control-sm"></div>
+        <div class="mb-2"><label class="form-label small">Description</label><textarea id="editDesc" class="form-control form-control-sm"></textarea></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button type="submit" class="btn btn-sm btn-primary">Save Changes</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Safe Environment Destruction Modal -->
+<div class="modal fade" id="destroyModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title text-danger">Destroy Application Environment</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <p class="small">This permanently terminates owned EC2 instances and deletes unused platform-created Security Groups. Deployment history and audit logs are preserved.</p>
+        <div id="destroyPreviewList" class="small mb-3"></div>
+        <div id="prodConfirmBox" class="d-none mb-2">
+          <label class="form-label small fw-bold text-danger">Production Safeguard: Type exact application name to confirm</label>
+          <input type="text" id="confirmAppNameInput" class="form-control form-control-sm">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button id="confirmDestroyBtn" type="button" class="btn btn-sm btn-danger">Confirm Destruction</button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const APP_ID = {{ app_id }};
+let currentApp = null;
+
+async function loadAppDetail() {
+  try {
+    const res = await DeployEase.api(`/api/v1/applications/${APP_ID}`);
+    const a = res.data.application;
+    currentApp = a;
+    document.getElementById("appDetailContainer").innerHTML = `
+      <div class="de-card">
+        <div class="d-flex flex-wrap justify-content-between align-items-start gap-3">
+          <div>
+            <div class="d-flex align-items-center gap-2 mb-1">
+              <h2 class="h4 fw-bold mb-0">${DeployEase.escapeHtml(a.app_name)}</h2>
+              ${DeployEase.statusBadge(a.current_status)}
+              ${DeployEase.statusBadge(a.health_status)}
+              <span class="badge text-bg-light border">${DeployEase.escapeHtml(a.environment_type)}</span>
+            </div>
+            <p class="text-muted small mb-2">${DeployEase.escapeHtml(a.description || "No description provided.")}</p>
+            <div class="small">
+              <strong>Repo:</strong> ${DeployEase.escapeHtml(a.repository_url)} (${DeployEase.escapeHtml(a.branch_name)}) |
+              <strong>Template:</strong> ${DeployEase.escapeHtml(a.template_name)} |
+              <strong>Port:</strong> ${DeployEase.escapeHtml(a.application_port)}
+            </div>
+            <div class="small mt-1">
+              <strong>Instance:</strong> ${DeployEase.escapeHtml(a.instance_id || "Not provisioned")} |
+              <strong>URL:</strong> ${a.application_url ? `<a href="${DeployEase.escapeHtml(a.application_url)}" target="_blank">${DeployEase.escapeHtml(a.application_url)}</a>` : "—"}
+            </div>
+          </div>
+          <div class="d-flex flex-wrap gap-2">
+            <button id="openEditAppBtn" class="btn btn-sm btn-outline-primary">Edit Settings</button>
+            <a href="/deploy?app_id=${a.id}" class="btn btn-sm btn-primary">Deploy Wizard</a>
+            <a href="/env-vars?app_id=${a.id}" class="btn btn-sm btn-outline-secondary">Env Vars</a>
+            <a href="/rollbacks?app_id=${a.id}" class="btn btn-sm btn-outline-secondary">Rollback</a>
+          </div>
+        </div>
+      </div>`;
+
+    document.getElementById("openEditAppBtn").addEventListener("click", () => {
+      document.getElementById("editBranch").value = a.branch_name || "main";
+      document.getElementById("editPort").value = a.application_port || "";
+      document.getElementById("editInterval").value = a.health_check_interval_sec || 60;
+      document.getElementById("editHealthPath").value = a.health_check_path || "/";
+      document.getElementById("editEntryPoint").value = a.entry_point || "";
+      document.getElementById("editBudget").value = a.monthly_budget_usd ?? "";
+      document.getElementById("editDesc").value = a.description || "";
+      new bootstrap.Modal(document.getElementById("editAppModal")).show();
+    });
+
+    const tbody = document.getElementById("recentDepsBody");
+    tbody.innerHTML = a.recent_deployments.length ? a.recent_deployments.map(d => `
+      <tr>
+        <td>#${d.id}</td>
+        <td>${DeployEase.escapeHtml(d.branch)}</td>
+        <td><code>${DeployEase.escapeHtml((d.commit_id || "—").slice(0, 8))}</code></td>
+        <td>${DeployEase.escapeHtml(d.instance_id || "—")}</td>
+        <td>${DeployEase.statusBadge(d.status)}</td>
+        <td>${d.duration !== null ? d.duration + "s" : "—"}</td>
+        <td><a href="/deployments/${d.id}" class="btn btn-sm btn-outline-primary">Logs</a></td>
+      </tr>`).join("") : `<tr><td colspan="7" class="text-center text-muted py-3">No deployments yet.</td></tr>`;
+  } catch (err) {
+    DeployEase.toast(err.message, "error");
+  }
+}
+
+document.querySelectorAll(".svc-btn").forEach(btn => {
+  btn.addEventListener("click", async () => {
+    try {
+      const res = await DeployEase.api(`/api/v1/applications/${APP_ID}/service/${btn.dataset.action}`, { method: "POST" });
+      DeployEase.toast(res.data.message, "success");
+      loadAppDetail();
+    } catch (err) {
+      DeployEase.toast(err.message, "error");
+    }
+  });
+});
+
+document.querySelectorAll(".ec2-btn").forEach(btn => {
+  btn.addEventListener("click", async () => {
+    try {
+      const res = await DeployEase.api(`/api/v1/applications/${APP_ID}/ec2/${btn.dataset.action}`, { method: "POST" });
+      DeployEase.toast(`EC2 ${btn.dataset.action} complete (${res.data.ec2.state}).`, "success");
+      loadAppDetail();
+    } catch (err) {
+      DeployEase.toast(err.message, "error");
+    }
+  });
+});
+
+document.getElementById("openDestroyBtn").addEventListener("click", async () => {
+  const res = await DeployEase.api(`/api/v1/applications/${APP_ID}/destroy/preview`);
+  const list = document.getElementById("destroyPreviewList");
+  list.innerHTML = res.data.resources.length
+    ? "<ul>" + res.data.resources.map(r => `<li>${DeployEase.escapeHtml(r.resource_type)}: <code>${DeployEase.escapeHtml(r.resource_id)}</code> (${DeployEase.escapeHtml(r.status)})</li>`).join("") + "</ul>"
+    : "<em>No active AWS resources attached.</em>";
+  document.getElementById("prodConfirmBox").classList.toggle("d-none", !res.data.requires_typed_name);
+  new bootstrap.Modal(document.getElementById("destroyModal")).show();
+});
+
+document.getElementById("confirmDestroyBtn").addEventListener("click", async () => {
+  try {
+    await DeployEase.api(`/api/v1/applications/${APP_ID}/destroy`, {
+      method: "POST",
+      body: {
+        confirm: true,
+        confirm_app_name: document.getElementById("confirmAppNameInput").value || null
+      }
+    });
+    DeployEase.toast("Environment destroyed safely.", "warning");
+    window.location.href = "/applications";
+  } catch (err) {
+    DeployEase.toast(err.message, "error");
+  }
+});
+
+document.getElementById("editAppForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    const port = document.getElementById("editPort").value;
+    const budget = document.getElementById("editBudget").value;
+    await DeployEase.api(`/api/v1/applications/${APP_ID}`, {
+      method: "PUT",
+      body: {
+        branch_name: document.getElementById("editBranch").value,
+        application_port: port ? Number(port) : null,
+        health_check_interval_sec: Number(document.getElementById("editInterval").value || 60),
+        health_check_path: document.getElementById("editHealthPath").value || "/",
+        entry_point: document.getElementById("editEntryPoint").value || null,
+        monthly_budget_usd: budget ? Number(budget) : null,
+        description: document.getElementById("editDesc").value
+      }
+    });
+    bootstrap.Modal.getInstance(document.getElementById("editAppModal")).hide();
+    DeployEase.toast("Application settings updated.", "success");
+    loadAppDetail();
+  } catch (err) {
+    DeployEase.toast(err.message, "error");
+  }
+});
+
+document.addEventListener("DOMContentLoaded", loadAppDetail);
+</script>
+{% endblock %}

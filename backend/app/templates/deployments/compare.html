@@ -1,0 +1,62 @@
+{% extends "layouts/base.html" %}
+{% block title %}Compare Deployments{% endblock %}
+{% block page_heading %}Deployment Comparison{% endblock %}
+
+{% block content %}
+<div class="de-card mb-3">
+  <div class="row g-2 align-items-end">
+    <div class="col-md-3"><label class="form-label small">Application</label><select id="appSel" class="form-select form-select-sm"></select></div>
+    <div class="col-md-3"><label class="form-label small">Deployment A</label><select id="leftSel" class="form-select form-select-sm"></select></div>
+    <div class="col-md-3"><label class="form-label small">Deployment B</label><select id="rightSel" class="form-select form-select-sm"></select></div>
+    <div class="col-md-3"><button id="compareBtn" class="btn btn-sm btn-primary w-100">Compare</button></div>
+  </div>
+</div>
+<div id="compareResult" class="de-card text-muted small">Select two deployments of the same application to compare commits, branches, instance types, and configuration changes.</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function loadAppDeployments(appId) {
+  const res = await DeployEase.api(`/api/v1/deployments?application_id=${appId}&per_page=50`);
+  const opts = res.data.deployments.map(d => `<option value="${d.id}">#${d.id} (${DeployEase.escapeHtml(d.deployment_status)} - ${DeployEase.escapeHtml(d.branch)})</option>`).join("");
+  document.getElementById("leftSel").innerHTML = opts;
+  document.getElementById("rightSel").innerHTML = opts;
+}
+
+document.addEventListener("DOMContentLoaded", async () => {
+  const res = await DeployEase.api("/api/v1/applications?per_page=100");
+  const appSel = document.getElementById("appSel");
+  appSel.innerHTML = res.data.applications.map(a => `<option value="${a.id}">${DeployEase.escapeHtml(a.app_name)}</option>`).join("");
+  if (res.data.applications.length) loadAppDeployments(appSel.value);
+  appSel.addEventListener("change", () => loadAppDeployments(appSel.value));
+});
+
+document.getElementById("compareBtn").addEventListener("click", async () => {
+  const leftId = document.getElementById("leftSel").value;
+  const rightId = document.getElementById("rightSel").value;
+  try {
+    const res = await DeployEase.api(`/api/v1/deployments/compare?left_id=${leftId}&right_id=${rightId}`);
+    const d = res.data;
+    document.getElementById("compareResult").innerHTML = `
+      <table class="table table-sm mb-4">
+        <thead><tr><th>Attribute</th><th>Deployment #${d.left.id}</th><th>Deployment #${d.right.id}</th></tr></thead>
+        <tbody>
+          <tr><td>Status</td><td>${DeployEase.statusBadge(d.left.status)}</td><td>${DeployEase.statusBadge(d.right.status)}</td></tr>
+          <tr><td>Branch</td><td>${DeployEase.escapeHtml(d.left.branch)}</td><td>${DeployEase.escapeHtml(d.right.branch)}</td></tr>
+          <tr><td>Commit ID</td><td><code>${DeployEase.escapeHtml(d.left.commit_id || "—")}</code></td><td><code>${DeployEase.escapeHtml(d.right.commit_id || "—")}</code></td></tr>
+          <tr><td>Template Version</td><td>${DeployEase.escapeHtml(d.left.template_version)}</td><td>${DeployEase.escapeHtml(d.right.template_version)}</td></tr>
+          <tr><td>Instance Type</td><td>${DeployEase.escapeHtml(d.left.instance_type)}</td><td>${DeployEase.escapeHtml(d.right.instance_type)}</td></tr>
+          <tr><td>Deployed At</td><td>${DeployEase.formatDate(d.left.deployed_at)}</td><td>${DeployEase.formatDate(d.right.deployed_at)}</td></tr>
+        </tbody>
+      </table>
+      <h3 class="h6 fw-bold">Configuration Snapshot Diff</h3>
+      <table class="table table-sm mb-0">
+        <thead><tr><th>Variable</th><th>Change</th></tr></thead>
+        <tbody>${d.config_changes.length ? d.config_changes.map(c => `<tr><td><code>${DeployEase.escapeHtml(c.variable_name)}</code></td><td>${DeployEase.statusBadge(c.change_type)}</td></tr>`).join("") : `<tr><td colspan="2" class="text-muted">No env variables recorded.</td></tr>`}</tbody>
+      </table>`;
+  } catch (err) {
+    DeployEase.toast(err.message, "error");
+  }
+});
+</script>
+{% endblock %}

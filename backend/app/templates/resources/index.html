@@ -1,0 +1,36 @@
+{% extends "layouts/base.html" %}
+{% block title %}AWS Resources{% endblock %}
+{% block page_heading %}AWS Resource Inventory &amp; Tag Tracking{% endblock %}
+
+{% block content %}
+<div class="de-card">
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead><tr><th>Resource ID</th><th>Type</th><th>Application</th><th>Region</th><th>Status</th><th>Owner</th><th>Created</th><th>Flags</th></tr></thead>
+      <tbody id="resourcesBody"></tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener("DOMContentLoaded", async () => {
+  try {
+    const res = await DeployEase.api("/api/v1/resources");
+    const tbody = document.getElementById("resourcesBody");
+    tbody.innerHTML = res.data.resources.length ? res.data.resources.map(r => `
+      <tr>
+        <td><code>${DeployEase.escapeHtml(r.resource_id)}</code></td>
+        <td>${DeployEase.escapeHtml(r.resource_type)}</td>
+        <td>${DeployEase.escapeHtml(r.application_name)}</td>
+        <td>${DeployEase.escapeHtml(r.region)}</td>
+        <td>${DeployEase.statusBadge(r.resource_status)}</td>
+        <td>${DeployEase.escapeHtml(r.owner_name)}</td>
+        <td class="small">${DeployEase.formatDate(r.created_at)}</td>
+        <td>${r.is_unused ? '<span class="badge bg-warning text-dark">Unused</span>' : '<span class="badge bg-success">In Use</span>'}</td>
+      </tr>`).join("") : `<tr><td colspan="8" class="text-center text-muted py-4">No AWS resources tracked yet.</td></tr>`;
+  } catch (err) { DeployEase.toast(err.message, "error"); }
+});
+</script>
+{% endblock %}

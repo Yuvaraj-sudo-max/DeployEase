@@ -1,0 +1,51 @@
+{% extends "layouts/auth_base.html" %}
+{% block title %}Login{% endblock %}
+{% block auth_content %}
+<h2 class="h5 fw-bold mb-3">Sign in to your account</h2>
+<form id="loginForm" novalidate>
+  <div class="mb-3">
+    <label for="email" class="form-label">Email address</label>
+    <input type="email" class="form-control" id="email" required autocomplete="email" placeholder="developer@company.com">
+  </div>
+  <div class="mb-3">
+    <label for="password" class="form-label">Password</label>
+    <input type="password" class="form-control" id="password" required autocomplete="current-password">
+  </div>
+  <div class="d-flex justify-content-between align-items-center mb-3">
+    <div class="form-check">
+      <input class="form-check-input" type="checkbox" id="remember">
+      <label class="form-check-label small" for="remember">Keep me signed in</label>
+    </div>
+    <a href="/reset-password" class="small text-decoration-none">Forgot password?</a>
+  </div>
+  <button id="loginBtn" type="submit" class="btn btn-primary w-100 fw-semibold">Sign In</button>
+</form>
+<hr class="my-4">
+<p class="text-center small text-muted mb-0">
+  New developer? <a href="/register" class="text-decoration-none fw-semibold">Create an account</a>
+</p>
+{% endblock %}
+{% block scripts %}
+<script>
+document.getElementById("loginForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const btn = document.getElementById("loginBtn");
+  btn.disabled = true;
+  try {
+    await DeployEase.api("/api/v1/auth/login", {
+      method: "POST",
+      body: {
+        email: document.getElementById("email").value,
+        password: document.getElementById("password").value,
+        remember: document.getElementById("remember").checked
+      }
+    });
+    window.location.href = "/dashboard";
+  } catch (err) {
+    DeployEase.toast(err.message, "error");
+  } finally {
+    btn.disabled = false;
+  }
+});
+</script>
+{% endblock %}

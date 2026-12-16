@@ -1,0 +1,77 @@
+{% extends "layouts/base.html" %}
+{% block title %}Rollback Management{% endblock %}
+{% block page_heading %}One-Click Deployment Rollback{% endblock %}
+
+{% block content %}
+<div class="row g-3 mb-4">
+  <div class="col-lg-5">
+    <div class="de-card">
+      <h2 class="h6 fw-bold mb-3">Initiate Rollback</h2>
+      <div class="mb-3"><label class="form-label small">Application</label><select id="appSel" class="form-select"></select></div>
+      <div class="mb-3"><label class="form-label small">Target Successful Deployment</label><select id="targetSel" class="form-select"></select></div>
+      <div class="form-check mb-3">
+        <input class="form-check-input" type="checkbox" id="confirmCheck">
+        <label class="form-check-label small" for="confirmCheck">Confirm restoring application files &amp; deployment environment snapshot</label>
+      </div>
+      <button id="rollbackBtn" class="btn btn-warning w-100 fw-semibold">Execute Rollback</button>
+    </div>
+  </div>
+  <div class="col-lg-7">
+    <div class="de-card h-100">
+      <h2 class="h6 fw-bold mb-3">Rollback History</h2>
+      <table class="table table-sm mb-0">
+        <thead><tr><th>ID</th><th>From</th><th>To</th><th>Status</th><th>Date</th></tr></thead>
+        <tbody id="rbHistoryBody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function loadAppTargets(appId) {
+  const [depsRes, rbRes] = await Promise.all([
+    DeployEase.api(`/api/v1/deployments?application_id=${appId}&per_page=50`),
+    DeployEase.api(`/api/v1/applications/${appId}/rollbacks`)
+  ]);
+  const valid = depsRes.data.deployments.filter(d => ["RUNNING", "ROLLED_BACK"].includes(d.deployment_status));
+  document.getElementById("targetSel").innerHTML = valid.length
+    ? valid.map(d => `<option value="${d.id}">#${d.id} · ${DeployEase.escapeHtml(d.branch)} (${DeployEase.escapeHtml((d.commit_id || "no-sha").slice(0,8))})</option>`).join("")
+    : `<option value="">No previous successful deployments</option>`;
+
+  document.getElementById("rbHistoryBody").innerHTML = rbRes.data.rollbacks.length
+    ? rbRes.data.rollbacks.map(r => `<tr><td>#${r.id}</td><td>#${r.previous_deployment_id}</td><td>#${r.target_deployment_id}</td><td>${DeployEase.statusBadge(r.rollback_status)}</td><td class="small">${DeployEase.formatDate(r.created_at)}</td></tr>`).join("")
+    : `<tr><td colspan="5" class="text-muted text-center py-3">No rollback records.</td></tr>`;
+}
+
+document.addEventListener("DOMContentLoaded", async () => {
+  try {
+    const res = await DeployEase.api("/api/v1/applications?per_page=100");
+    const sel = document.getElementById("appSel");
+    sel.innerHTML = res.data.applications.map(a => `<option value="${a.id}">${DeployEase.escapeHtml(a.app_name)}</option>`).join("");
+    const qApp = new URLSearchParams(window.location.search).get("app_id");
+    if (qApp) sel.value = qApp;
+    if (sel.value) loadAppTargets(sel.value);
+    sel.addEventListener("change", () => loadAppTargets(sel.value));
+  } catch (err) { DeployEase.toast(err.message, "error"); }
+});
+
+document.getElementById("rollbackBtn").addEventListener("click", async () => {
+  const appId = document.getElementById("appSel").value;
+  const targetId = Number(document.getElementById("targetSel").value);
+  const confirm = document.getElementById("confirmCheck").checked;
+  if (!targetId) return DeployEase.toast("Select a valid target deployment.", "warning");
+  try {
+    await DeployEase.api(`/api/v1/applications/${appId}/rollback`, {
+      method: "POST",
+      body: { target_deployment_id: targetId, confirm }
+    });
+    DeployEase.toast("Rollback queued!", "success");
+    loadAppTargets(appId);
+  } catch (err) {
+    DeployEase.toast(err.message, "error");
+  }
+});
+</script>
+{% endblock %}
