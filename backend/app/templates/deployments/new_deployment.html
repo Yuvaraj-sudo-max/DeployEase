@@ -263,6 +263,15 @@ document.getElementById("wUploadBtn").addEventListener("click", () => {
       const det = details.detection || {};
       const stats = details.file_stats || {};
       const stages = details.pipeline_stages || [];
+      const appNameInput = document.getElementById("wAppName");
+      if (!appNameInput.value.trim()) {
+        const cleanSlug = (art.original_filename || "my-app")
+          .replace(/\.zip$/i, "")
+          .replace(/[^a-zA-Z0-9_-]+/g, "-")
+          .replace(/^[^a-zA-Z0-9]+|[-_]+$/g, "")
+          .slice(0, 40) || "my-app";
+        appNameInput.value = cleanSlug.length >= 2 ? cleanSlug : `${cleanSlug}-app`;
+      }
       const pruneNote = stats.pruned_entry_count > 0
         ? ` · Auto-cleaned ${stats.pruned_entry_count} entries from ${(stats.pruned_folders || []).join(", ")}`
         : "";
@@ -353,7 +362,10 @@ document.getElementById("wDeployBtn").addEventListener("click", async () => {
     });
     DeployEase.toast("One-click deployment queued!", "success");
     window.location.href = `/deployments/${res.data.deployment_id}`;
-  } catch (err) { DeployEase.toast(err.message, "error"); }
+  } catch (err) {
+    document.getElementById("wErrorsBox").innerHTML = `<div class="alert alert-danger py-2 small mb-0">${DeployEase.escapeHtml(err.message)}</div>`;
+    DeployEase.toast(err.message, "error");
+  }
 });
 
 document.addEventListener("DOMContentLoaded", async () => {

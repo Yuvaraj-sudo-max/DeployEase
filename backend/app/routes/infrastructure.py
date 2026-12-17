@@ -208,27 +208,55 @@ def submit_deploy_wizard():
     if not tpl:
         return api_error("TEMPLATE_UNAVAILABLE", f"No enabled template for '{payload.application_type}'.", 400)
 
-    if Application.query.filter_by(app_name=payload.app_name).first():
+    draft_app = None
+    if artifact and artifact.application_id:
+        candidate = db.session.get(Application, artifact.application_id)
+        if (
+            candidate
+            and candidate.created_by == current_user.id
+            and candidate.current_status == "Registered"
+            and Deployment.query.filter_by(application_id=candidate.id).count() == 0
+        ):
+            draft_app = candidate
+
+    existing_name = Application.query.filter_by(app_name=payload.app_name).first()
+    if existing_name and (not draft_app or existing_name.id != draft_app.id):
         return api_error("APP_EXISTS", f"Application '{payload.app_name}' already exists.", 409)
 
-    app_obj = Application(
-        app_name=payload.app_name,
-        app_version=payload.app_version,
-        description=payload.description,
-        source_type=payload.source_type,
-        repository_url=(payload.repository_url or "").strip() or None,
-        branch_name=payload.branch_name,
-        deployment_type=payload.application_type,
-        template_id=tpl.id,
-        web_server=payload.web_server,
-        aws_account_record_id=aws_acct.id if aws_acct else None,
-        environment_type=payload.environment_type,
-        application_port=payload.application_port or tpl.default_port,
-        entry_point=payload.entry_point,
-        current_status="Registered",
-        created_by=current_user.id,
-    )
-    db.session.add(app_obj)
+    if draft_app:
+        app_obj = draft_app
+        app_obj.app_name = payload.app_name
+        app_obj.app_version = payload.app_version
+        app_obj.description = payload.description
+        app_obj.source_type = payload.source_type
+        app_obj.repository_url = (payload.repository_url or "").strip() or None
+        app_obj.branch_name = payload.branch_name
+        app_obj.deployment_type = payload.application_type
+        app_obj.template_id = tpl.id
+        app_obj.web_server = payload.web_server
+        app_obj.aws_account_record_id = aws_acct.id if aws_acct else None
+        app_obj.environment_type = payload.environment_type
+        app_obj.application_port = payload.application_port or tpl.default_port
+        app_obj.entry_point = payload.entry_point
+    else:
+        app_obj = Application(
+            app_name=payload.app_name,
+            app_version=payload.app_version,
+            description=payload.description,
+            source_type=payload.source_type,
+            repository_url=(payload.repository_url or "").strip() or None,
+            branch_name=payload.branch_name,
+            deployment_type=payload.application_type,
+            template_id=tpl.id,
+            web_server=payload.web_server,
+            aws_account_record_id=aws_acct.id if aws_acct else None,
+            environment_type=payload.environment_type,
+            application_port=payload.application_port or tpl.default_port,
+            entry_point=payload.entry_point,
+            current_status="Registered",
+            created_by=current_user.id,
+        )
+        db.session.add(app_obj)
     db.session.flush()
 
     if artifact:

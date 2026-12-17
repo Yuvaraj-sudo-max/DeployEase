@@ -36,9 +36,16 @@
 
 {% block scripts %}
 <script>
+let appsCache = [];
+
 async function loadEnvVars() {
   const appId = document.getElementById("appSel").value;
   if (!appId) return;
+  const appObj = appsCache.find(a => String(a.id) === String(appId));
+  const applyBtn = document.getElementById("applyEnvBtn");
+  const isDeployed = Boolean(appObj && appObj.active_deployment_id);
+  applyBtn.disabled = !isDeployed;
+  applyBtn.title = isDeployed ? "" : "Saved variables apply automatically during initial deployment";
   const res = await DeployEase.api(`/api/v1/applications/${appId}/env`);
   const tbody = document.getElementById("envTableBody");
   tbody.innerHTML = res.data.variables.length ? res.data.variables.map(v => `
@@ -63,8 +70,9 @@ async function loadEnvVars() {
 document.addEventListener("DOMContentLoaded", async () => {
   try {
     const res = await DeployEase.api("/api/v1/applications?per_page=100");
+    appsCache = res.data.applications || [];
     const sel = document.getElementById("appSel");
-    sel.innerHTML = res.data.applications.map(a => `<option value="${a.id}">${DeployEase.escapeHtml(a.app_name)}</option>`).join("");
+    sel.innerHTML = appsCache.map(a => `<option value="${a.id}">${DeployEase.escapeHtml(a.app_name)}${a.active_deployment_id ? "" : " (Not deployed)"}</option>`).join("");
     const qApp = new URLSearchParams(window.location.search).get("app_id");
     if (qApp) sel.value = qApp;
     sel.addEventListener("change", loadEnvVars);

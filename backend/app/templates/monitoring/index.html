@@ -53,6 +53,10 @@ async function loadHealth() {
   try {
     const res = await DeployEase.api(`/api/v1/applications/${appId}/health`);
     const d = res.data;
+    const hasInstance = Boolean(d.instance_id);
+    const probeBtn = document.getElementById("probeBtn");
+    probeBtn.disabled = !hasInstance;
+    probeBtn.title = hasInstance ? "" : "Deploy this application first before probing HTTP health";
     document.getElementById("healthSummary").innerHTML = `
       <div class="mb-1"><strong>${DeployEase.escapeHtml(d.application_name)}</strong> · Endpoint: ${DeployEase.statusBadge(d.health_status)}</div>
       <div class="text-muted">
@@ -61,7 +65,8 @@ async function loadHealth() {
         HTTP Code: <strong>${d.response_status || "—"}</strong> ·
         Latency: <strong>${d.response_time_ms ? d.response_time_ms + " ms" : "—"}</strong> ·
         Last Checked: ${DeployEase.formatDate(d.last_checked_at)}
-      </div>`;
+      </div>
+      ${!hasInstance ? `<div class="alert alert-info py-1 px-2 mt-2 mb-0 small">This application has no active EC2 deployment yet. Launch it in <a href="/deploy/new">New Deployment</a> first.</div>` : ""}`;
 
     const cw = d.cloudwatch || {};
     if (cw.available && cw.metrics) {
