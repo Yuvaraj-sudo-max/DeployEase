@@ -92,3 +92,54 @@ def test_zip_containing_only_bloat_directories_is_rejected(client, make_user):
     )
     assert resp.status_code == 422
     assert resp.get_json()["error"]["code"] == "EMPTY_SOURCE_ARCHIVE"
+
+
+def test_local_dev_with_debug_false_uses_local_quarantine_and_prod_requires_s3(client, app, make_user):
+    dev = make_user(email="zipdev@example.com")
+    assert (
+        client.post(
+            "/api/v1/auth/login",
+            json={"email": dev.email, "password": "StrongPass!123"},
+        ).status_code
+        == 200
+    )
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("index.html", "<h1>Local Dev Upload</h1>")
+    zip_bytes = buf.getvalue()
+
+    # Simulate run_local_dev.py passing debug=False with FLASK_ENV=development and empty ARTIFACT_S3_BUCKET
+    prev_env = app.config.get("FLASK_ENV")
+    prev_dbg = app.config.get("DEBUG")
+    prev_tst = app.config.get("TESTING")
+    prev_bkt = app.config.get("ARTIFACT_S3_BUCKET")
+    try:
+        app.config["FLASK_ENV"] = "development"
+        app.config["DEBUG"] = False
+        app.config["TESTING"] = False
+        app.config["ARTIFACT_S3_BUCKET"] = ""
+
+        ok = client.post(
+            "/api/v1/artifacts/upload",
+            data={"file": (io.BytesIO(zip_bytes), "local-site.zip")},
+            content_type="multipart/form-data",
+        )
+        assert ok.status_code == 201
+        assert ok.get_json()["data"]["artifact"]["s3_bucket"] == "local-dev-quarantine"
+
+        # Production without ARTIFACT_S3_BUCKET must still fail closed with 500
+        app.config["FLASK_ENV"] = "production"
+        blocked = client.post(
+            "/api/v1/artifacts/upload",
+            data={"file": (io.BytesIO(zip_bytes), "prod-site.zip")},
+            content_type="multipart/form-data",
+        )
+        assert blocked.status_code == 500
+        assert blocked.get_json()["error"]["code"] == "S3_BUCKET_UNCONFIGURED"
+    finally:
+        app.config["FLASK_ENV"] = prev_env
+        app.config["DEBUG"] = prev_dbg
+        app.config["TESTING"] = prev_tst
+        app.config["ARTIFACT_S3_BUCKET"] = prev_bkt
+

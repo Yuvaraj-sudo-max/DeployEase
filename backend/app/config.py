@@ -69,6 +69,7 @@ class BaseConfig:
 class DevelopmentConfig(BaseConfig):
     """Local development configuration."""
 
+    FLASK_ENV: str = "development"
     DEBUG: bool = True
     TESTING: bool = False
     SESSION_COOKIE_SECURE: bool = False
@@ -77,6 +78,7 @@ class DevelopmentConfig(BaseConfig):
 class TestingConfig(BaseConfig):
     """Automated test suite configuration."""
 
+    FLASK_ENV: str = "testing"
     DEBUG: bool = False
     TESTING: bool = True
     WTF_CSRF_ENABLED: bool = False
@@ -92,6 +94,7 @@ class TestingConfig(BaseConfig):
 class ProductionConfig(BaseConfig):
     """Hardened production configuration for AWS EC2 hosting."""
 
+    FLASK_ENV: str = "production"
     DEBUG: bool = False
     TESTING: bool = False
     SESSION_COOKIE_SECURE: bool = True

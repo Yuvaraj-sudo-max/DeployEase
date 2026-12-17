@@ -407,7 +407,11 @@ def process_zip_upload(
             retention_days=int(current_app.config.get("ARTIFACT_RETENTION_DAYS", 30)),
         )
         s3_version_id = upload_res.get("version_id")
-    elif current_app.config.get("TESTING") or current_app.config.get("DEBUG"):
+    elif (
+        current_app.config.get("TESTING")
+        or current_app.config.get("DEBUG")
+        or current_app.config.get("FLASK_ENV") == "development"
+    ):
         # Local offline development storage when no S3 bucket is configured
         local_dir = Path(current_app.instance_path) / "artifacts" / f"app-{application_id}"
         local_dir.mkdir(parents=True, exist_ok=True)
