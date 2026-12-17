@@ -14,7 +14,16 @@ class DeploymentTemplate(db.Model):
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
     template_name = db.Column(db.String(120), nullable=False, unique=True)
     application_type = db.Column(
-        db.Enum("php", "laravel", "flask", "nodejs", "wordpress", name="app_type_enum"),
+        db.Enum(
+            "static_html",
+            "php",
+            "laravel",
+            "flask",
+            "django",
+            "nodejs",
+            "wordpress",
+            name="app_type_enum",
+        ),
         nullable=False,
         index=True,
     )
@@ -57,15 +66,38 @@ class Application(db.Model):
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
     app_name = db.Column(db.String(120), nullable=False, unique=True, index=True)
+    app_version = db.Column(db.String(32), nullable=False, default="1.0.0")
     description = db.Column(db.Text, nullable=True)
-    repository_url = db.Column(db.Text, nullable=False)
+    source_type = db.Column(
+        db.Enum("zip_upload", "github", name="app_source_type_enum"),
+        nullable=False,
+        default="github",
+    )
+    repository_url = db.Column(db.Text, nullable=True)
     branch_name = db.Column(db.String(120), nullable=False, default="main")
     deployment_type = db.Column(
-        db.Enum("php", "laravel", "flask", "nodejs", "wordpress", name="app_deploy_type_enum"),
+        db.Enum(
+            "static_html",
+            "php",
+            "laravel",
+            "flask",
+            "django",
+            "nodejs",
+            "wordpress",
+            name="app_deploy_type_enum",
+        ),
         nullable=False,
     )
     template_id = db.Column(
         db.Integer, db.ForeignKey("deployment_templates.id"), nullable=False
+    )
+    web_server = db.Column(
+        db.Enum("apache", "nginx", name="app_web_server_enum"),
+        nullable=False,
+        default="nginx",
+    )
+    aws_account_record_id = db.Column(
+        db.Integer, db.ForeignKey("aws_accounts.id"), nullable=True
     )
     environment_type = db.Column(
         db.Enum("development", "testing", "production", name="app_env_type_enum"),

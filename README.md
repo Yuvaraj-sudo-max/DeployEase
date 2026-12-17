@@ -1,6 +1,6 @@
 # DeployEase — Smart AWS Application Deployment and Management Platform
 
-**DeployEase** is a centralized, web-based AWS application deployment and management platform built with **Python (Flask)**, **MySQL**, **AWS Boto3**, and **Bootstrap 5 / Chart.js**. It enables developers to register applications, connect GitHub repositories, validate configurations, provision AWS EC2 infrastructure, deploy across five predefined technology stacks, monitor application health, manage environment variables, estimate EC2 costs, schedule start/stop operations, roll back deployments, and safely tear down environments from a single control plane.
+**DeployEase** is a centralized, web-based **One-Click AWS EC2 Application Deployment and Infrastructure Management Platform** built with **Python (Flask)**, **MySQL**, **AWS Boto3**, and **Bootstrap 5 / Chart.js**. It enables developers to upload ZIP source archives (stored securely in private encrypted S3) or connect GitHub repositories, automatically detect application stacks, configure EC2/RAM/EBS/Security Group requirements, verify same-account or cross-account STS IAM permissions, provision IMDSv2 EC2 instances, run automated Ubuntu 24.04 LTS bootstrap and stack installations across **7 supported stacks**, monitor health & CloudWatch metrics, estimate EC2 + EBS costs, roll back deployments, and safely destroy environments from a unified control plane.
 
 ---
 
@@ -10,10 +10,10 @@
 2. **Dashboard & Analytics** — Operational metrics, deployment success rate, EC2 state counts, cost overview, Chart.js analytics, and `Today` / `Last 7 Days` / `Last 30 Days` / `Custom` date filters.
 3. **Application Registration & Management** — CRUD for applications, repository/branch bindings, template selection, port configuration, and lifecycle status tracking.
 4. **GitHub Repository Integration** — URL & accessibility validation, public and encrypted-token private repo support, branch listing, commit metadata lookup, and isolated cloning on target EC2 hosts.
-5. **Deployment Template Management** — Idempotent, versioned deployment stacks for **PHP**, **Laravel**, **Python Flask**, **Node.js**, and **WordPress**, plus Admin template management and custom overrides.
+5. **One-Click ZIP/S3 Uploads & 7-Stack Deployment Templates** — Secure ZIP validation (path-traversal/symlink/EICAR blocking), private SSE-S3 storage with short-lived presigned URLs, automatic 7-stack detector, Ubuntu 24.04 bootstrap (`deployment/bootstrap/*.sh`), and idempotent templates for **Static HTML**, **PHP**, **Laravel**, **Python Flask**, **Python Django**, **Node.js**, and **WordPress**.
 6. **Pre-Deployment Validation** — Automated checks (`PASSED`, `WARNING`, `FAILED`) for GitHub repo/branch, required entry-point & dependency files, ports, env vars, and AWS IAM/region readiness before provisioning.
 7. **AWS Infrastructure Provisioning** — Boto3 EC2 provisioning, Security Group automation, IMDSv2 enforcement, User Data bootstrap, and standardized resource tagging (`Project`, `Application`, `Environment`, `Owner`, `DeploymentId`).
-8. **Automated Deployment Engine** — Asynchronous, database-backed job queue executing full lifecycle states (`PENDING` → `VALIDATING` → `PROVISIONING` → `INSTALLING` → `DEPLOYING` → `HEALTH_CHECKING` → `RUNNING` / `FAILED` / `ROLLING_BACK` / `ROLLED_BACK`).
+8. **Automated Deployment Engine (`deployment_engine.py`)** — 23-step asynchronous, database-backed job queue tracking all 16 lifecycle states (`PENDING` → `VALIDATING` → `AUTHORIZING` → `UPLOADING` → `PROVISIONING` → `INITIALIZING` → `INSTALLING` → `TRANSFERRING` → `CONFIGURING` → `STARTING` → `HEALTH_CHECKING` → `RUNNING` / `FAILED` / `CANCELLED` / `ROLLING_BACK` / `ROLLED_BACK`) with derived `progress_pct` and strict health-check gating.
 9. **Environment Configuration Manager** — Encrypted storage (Fernet / AWS KMS) for application environment variables, masked secret UI, validation, and redeployment propagation.
 10. **Deployment History & Comparison** — Searchable/filterable deployment records and side-by-side comparison of commit IDs, branches, templates, instance types, statuses, and config diffs.
 11. **One-Click Deployment Rollback** — Deterministic restoration of code version and deployment environment snapshot, service restart, health verification, and rollback audit history.
@@ -116,7 +116,7 @@ erDiagram
 | **Background Execution** | Dedicated `worker.py` with MySQL-backed job queue (`SELECT ... FOR UPDATE SKIP LOCKED` / atomic lease locking) |
 | **Cloud SDK & Remote Ops** | AWS Boto3 (EC2, IAM/STS, SSM Run Command with secured SSH fallback) |
 | **Frontend** | HTML5, CSS3, Bootstrap 5, Vanilla ES6+ JavaScript, Chart.js |
-| **Target Workload Stacks** | Apache, Nginx, Gunicorn, PM2, PHP, Composer/Laravel, Python/Flask, Node.js, WordPress |
+| **Target Workload Stacks** | Ubuntu 24.04 LTS, Apache, Nginx, Gunicorn, PM2, Static HTML, PHP, Composer/Laravel, Flask, Django, Node.js, WordPress |
 | **Testing** | Pytest, `unittest`, Moto / Boto3 integration harnesses |
 
 ---
@@ -146,14 +146,16 @@ backend/
   worker.py              # Background worker & scheduler entrypoint
 frontend/                # Source CSS, JS, icons, and design-system tokens
 deployment/
-  templates/             # Idempotent deploy scripts: flask/, nodejs/, php/, laravel/, wordpress/
+  bootstrap/             # 10 idempotent Ubuntu 24.04 OS & runtime setup scripts
+  templates/             # Deploy scripts: static_html/, php/, laravel/, flask/, django/, nodejs/, wordpress/
   scripts/               # Common target-host helpers
   aws/                   # Control-plane EC2 production setup scripts
 infrastructure/
-  iam/                   # Least-privilege IAM policies (control plane & workload roles)
+  iam/                   # Least-privilege IAM policies (control plane, cross-account STS & target workload roles)
+  s3/                    # Private encrypted S3 artifact bucket policy
   ec2/                   # User Data templates
   security-groups/       # Security Group baseline specs
-docs/                    # Architecture diagrams and supplementary guides
+docs/                    # Architecture diagrams and IAM cross-account setup guide
 ```
 
 ---

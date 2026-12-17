@@ -73,17 +73,23 @@ def create_app(
     from .routes.admin import admin_api_bp
     from .routes.applications import apps_api_bp
     from .routes.auth import auth_api_bp
+    from .routes.aws_accounts import aws_accounts_api_bp
     from .routes.dashboard import dashboard_api_bp
     from .routes.deployments import deployments_api_bp
     from .routes.env_config import env_api_bp
     from .routes.github import github_api_bp
     from .routes.health import health_api_bp
+    from .routes.infrastructure import infra_api_bp
     from .routes.operations import ops_api_bp
     from .routes.templates import templates_api_bp
+    from .routes.uploads import uploads_api_bp
     from .routes.web import web_bp
 
     app.register_blueprint(health_api_bp)
     app.register_blueprint(auth_api_bp)
+    app.register_blueprint(aws_accounts_api_bp)
+    app.register_blueprint(uploads_api_bp)
+    app.register_blueprint(infra_api_bp)
     app.register_blueprint(admin_api_bp)
     app.register_blueprint(dashboard_api_bp)
     app.register_blueprint(apps_api_bp)

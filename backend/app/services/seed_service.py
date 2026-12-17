@@ -10,6 +10,18 @@ from ..models import DeploymentTemplate, InstancePricing
 
 DEFAULT_TEMPLATES = [
     {
+        "template_name": "Static HTML/CSS/JS (Nginx)",
+        "application_type": "static_html",
+        "description": "Installs Nginx or Apache, serves static HTML/CSS/JS assets cleanly, and verifies index.html.",
+        "script_path": "deployment/templates/static_html/deploy.sh",
+        "default_port": 80,
+        "version": "1.0.0",
+        "config_schema_json": {
+            "document_root": {"type": "string", "default": "."},
+            "web_server": {"type": "string", "default": "nginx"},
+        },
+    },
+    {
         "template_name": "PHP (Apache + MySQL Client)",
         "application_type": "php",
         "description": "Installs Apache, PHP 8.x, required PHP extensions, MySQL client, and Git.",
@@ -18,7 +30,7 @@ DEFAULT_TEMPLATES = [
         "version": "1.0.0",
         "config_schema_json": {
             "document_root": {"type": "string", "default": "."},
-            "php_version": {"type": "string", "default": "8.2"},
+            "php_version": {"type": "string", "default": "8.3"},
         },
     },
     {
@@ -30,7 +42,7 @@ DEFAULT_TEMPLATES = [
         "version": "1.0.0",
         "config_schema_json": {
             "run_migrations": {"type": "boolean", "default": False},
-            "php_version": {"type": "string", "default": "8.2"},
+            "php_version": {"type": "string", "default": "8.3"},
         },
     },
     {
@@ -43,6 +55,18 @@ DEFAULT_TEMPLATES = [
         "config_schema_json": {
             "wsgi_entry": {"type": "string", "default": "app:app"},
             "workers": {"type": "integer", "default": 2},
+        },
+    },
+    {
+        "template_name": "Python Django (Nginx + Gunicorn + systemd)",
+        "application_type": "django",
+        "description": "Installs Python 3, venv, requirements, static collection, Gunicorn systemd service, and Nginx.",
+        "script_path": "deployment/templates/django/deploy.sh",
+        "default_port": 8000,
+        "version": "1.0.0",
+        "config_schema_json": {
+            "wsgi_module": {"type": "string", "default": "config.wsgi:application"},
+            "run_migrations": {"type": "boolean", "default": False},
         },
     },
     {
@@ -82,6 +106,12 @@ DEFAULT_PRICING = [
     ("ap-south-1", "t3.micro", Decimal("0.01120")),
     ("ap-south-1", "t3.small", Decimal("0.02240")),
     ("ap-south-1", "t3.medium", Decimal("0.04480")),
+    ("ap-south-2", "t3.micro", Decimal("0.01120")),
+    ("ap-south-2", "t3.small", Decimal("0.02240")),
+    ("ap-south-2", "t3.medium", Decimal("0.04480")),
+    ("ap-southeast-1", "t3.micro", Decimal("0.01320")),
+    ("ap-southeast-1", "t3.small", Decimal("0.02640")),
+    ("ap-southeast-1", "t3.medium", Decimal("0.05280")),
     ("eu-west-1", "t3.micro", Decimal("0.01140")),
     ("eu-west-1", "t3.small", Decimal("0.02280")),
     ("eu-west-1", "t3.medium", Decimal("0.04560")),

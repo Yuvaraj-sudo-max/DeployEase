@@ -1,0 +1,153 @@
+{% extends "layouts/base.html" %}
+{% block title %}Deployment Summary{% endblock %}
+{% block page_heading %}Application Deployment Summary{% endblock %}
+
+{% block content %}
+<div id="summaryBanner" class="de-card mb-3"><div class="de-skeleton"></div></div>
+
+<div class="row g-3 mb-3">
+  <div class="col-lg-8">
+    <div class="de-card h-100">
+      <h2 class="h6 fw-bold mb-3">Deployed Infrastructure &amp; Application Metadata</h2>
+      <div id="metaGrid" class="row g-3 small"></div>
+    </div>
+  </div>
+  <div class="col-lg-4">
+    <div class="de-card h-100">
+      <h2 class="h6 fw-bold mb-3">Environment Actions</h2>
+      <div id="actionGrid" class="d-grid gap-2"></div>
+    </div>
+  </div>
+</div>
+
+<!-- Destroy Environment Confirmation Modal -->
+<div class="modal fade" id="destroyModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 class="modal-title h6 fw-bold text-danger">Confirm Environment Destruction</h3>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body small">
+        <p class="mb-2">This will stop the application service, terminate authorized target EC2 resources, and clean up unused DeployEase-created Security Groups. Deployment history and audit logs remain preserved.</p>
+        <label class="form-label fw-semibold">Type application name <span id="confirmAppTarget" class="text-danger"></span> to confirm:</label>
+        <input id="confirmAppInput" type="text" class="form-control form-control-sm" placeholder="Enter exact application name">
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button id="confirmDestroyBtn" type="button" class="btn btn-sm btn-danger">Delete Environment</button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const DEP_ID = {{ deployment_id }};
+let currentDep = null;
+
+async function runAppAction(endpoint, successMsg, redirectProgress = false) {
+  try {
+    const res = await DeployEase.api(endpoint, { method: "POST" });
+    DeployEase.toast(successMsg, "success");
+    if (redirectProgress && res.data && res.data.deployment_id) {
+      window.location.href = `/deployments/${res.data.deployment_id}`;
+      return;
+    }
+    loadSuccessSummary();
+  } catch (err) {
+    DeployEase.toast(err.message, "error");
+  }
+}
+
+async function loadSuccessSummary() {
+  try {
+    const res = await DeployEase.api(`/api/v1/deployments/${DEP_ID}`);
+    const d = res.data.deployment;
+    currentDep = d;
+    const ec2 = d.ec2_instance || {};
+    const infra = d.infrastructure || {};
+    const health = d.health || {};
+    const isLive = d.deployment_status === "RUNNING" && Boolean(d.application_url);
+
+    document.getElementById("summaryBanner").innerHTML = `
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+        <div>
+          <div class="d-flex align-items-center gap-2 mb-1">
+            <h2 class="h5 fw-bold mb-0">${DeployEase.escapeHtml(d.application_name)}</h2>
+            ${DeployEase.statusBadge(d.deployment_status)}
+            ${DeployEase.statusBadge(health.health_status || "Unknown")}
+          </div>
+          <div class="small text-muted">
+            Deployment #${d.id} · ${isLive
+              ? `Live URL: <a href="${DeployEase.escapeHtml(d.application_url)}" target="_blank" rel="noopener" class="fw-semibold">${DeployEase.escapeHtml(d.application_url)}</a>`
+              : "Endpoint is not marked live until health verification passes."}
+          </div>
+        </div>
+        ${isLive ? `<a href="${DeployEase.escapeHtml(d.application_url)}" target="_blank" rel="noopener" class="btn btn-success btn-sm"><i class="bi bi-box-arrow-up-right"></i> Open Application</a>` : ""}
+      </div>`;
+
+    const fields = [
+      ["Application Name", d.application_name],
+      ["Application Type", d.application_type || "—"],
+      ["Deployment ID", `#${d.id}`],
+      ["Deployment Status", d.deployment_status],
+      ["EC2 Instance ID", d.instance_id || "—"],
+      ["Public IP", d.public_ip || "—"],
+      ["Private IP", ec2.private_ip || "—"],
+      ["AWS Region", d.region],
+      ["Instance Type", d.instance_type],
+      ["RAM", ec2.ram_gib ? `${ec2.ram_gib} GiB (${ec2.vcpu || "?"} vCPU)` : "—"],
+      ["EBS Storage", `${infra.ebs_size_gb || d.storage_gb || 20} GiB (${infra.ebs_volume_type || "gp3"})`],
+      ["Operating System", infra.os_name || "Ubuntu 24.04 LTS"],
+      ["Web Server", infra.web_server || "nginx"],
+      ["Deployment Timestamp", DeployEase.formatDate(d.completed_at || d.deployed_at)],
+      ["Application URL", isLive ? d.application_url : "Unavailable (Pending Health Check)"],
+    ];
+    document.getElementById("metaGrid").innerHTML = fields.map(([k, v]) => `
+      <div class="col-sm-6 col-md-4">
+        <div class="text-muted">${DeployEase.escapeHtml(k)}</div>
+        <div class="fw-semibold text-break">${DeployEase.escapeHtml(v)}</div>
+      </div>`).join("");
+
+    document.getElementById("confirmAppTarget").textContent = d.application_name;
+
+    document.getElementById("actionGrid").innerHTML = `
+      ${isLive
+        ? `<a href="${DeployEase.escapeHtml(d.application_url)}" target="_blank" rel="noopener" class="btn btn-sm btn-success"><i class="bi bi-globe"></i> 1. Open Application</a>`
+        : `<button class="btn btn-sm btn-outline-secondary" disabled><i class="bi bi-globe"></i> 1. Open Application (Pending)</button>`}
+      <a href="/deployments/${d.id}" class="btn btn-sm btn-outline-primary"><i class="bi bi-journal-text"></i> 2. View Deployment Logs</a>
+      <a href="/ec2" class="btn btn-sm btn-outline-primary"><i class="bi bi-hdd-rack"></i> 3. View EC2 Details</a>
+      <button onclick="runAppAction('/api/v1/applications/${d.application_id}/service/restart', 'Application service restarted.')" class="btn btn-sm btn-outline-secondary"><i class="bi bi-arrow-repeat"></i> 4. Restart Application</button>
+      <button onclick="runAppAction('/api/v1/applications/${d.application_id}/ec2/reboot', 'EC2 reboot initiated.')" class="btn btn-sm btn-outline-secondary"><i class="bi bi-bootstrap-reboot"></i> 5. Restart EC2</button>
+      <button onclick="runAppAction('/api/v1/applications/${d.application_id}/ec2/stop', 'EC2 instance stopped.')" class="btn btn-sm btn-outline-warning"><i class="bi bi-stop-circle"></i> 6. Stop EC2</button>
+      <button onclick="runAppAction('/api/v1/applications/${d.application_id}/ec2/start', 'EC2 instance started.')" class="btn btn-sm btn-outline-success"><i class="bi bi-play-circle"></i> 7. Start EC2</button>
+      <button onclick="runAppAction('/api/v1/applications/${d.application_id}/service/redeploy', 'Redeployment queued.', true)" class="btn btn-sm btn-outline-primary"><i class="bi bi-cloud-upload"></i> 8. Redeploy Application</button>
+      <a href="/rollbacks" class="btn btn-sm btn-outline-secondary"><i class="bi bi-clock-history"></i> 9. Rollback</a>
+      <button class="btn btn-sm btn-outline-danger" data-bs-toggle="modal" data-bs-target="#destroyModal"><i class="bi bi-trash"></i> 10. Delete Environment</button>
+    `;
+  } catch (err) {
+    document.getElementById("summaryBanner").innerHTML = `<div class="text-danger small">${DeployEase.escapeHtml(err.message)}</div>`;
+    DeployEase.toast(err.message, "error");
+  }
+}
+
+document.getElementById("confirmDestroyBtn").addEventListener("click", async () => {
+  if (!currentDep) return;
+  const typed = document.getElementById("confirmAppInput").value.trim();
+  try {
+    await DeployEase.api(`/api/v1/applications/${currentDep.application_id}/destroy`, {
+      method: "POST",
+      body: { confirm: true, confirm_app_name: typed },
+    });
+    DeployEase.toast("Environment destruction complete.", "success");
+    window.location.href = "/applications";
+  } catch (err) {
+    DeployEase.toast(err.message, "error");
+  }
+});
+
+document.addEventListener("DOMContentLoaded", loadSuccessSummary);
+</script>
+{% endblock %}

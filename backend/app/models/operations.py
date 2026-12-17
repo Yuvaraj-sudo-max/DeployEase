@@ -19,7 +19,7 @@ class HealthMonitoring(db.Model):
         db.Integer, db.ForeignKey("deployments.id"), nullable=False, index=True
     )
     health_status = db.Column(
-        db.Enum("Healthy", "Unhealthy", "Unknown", name="health_status_enum"),
+        db.Enum("Healthy", "Degraded", "Unhealthy", "Unknown", name="health_status_enum"),
         nullable=False,
         default="Unknown",
     )

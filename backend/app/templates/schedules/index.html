@@ -6,8 +6,12 @@
 <div class="row g-3">
   <div class="col-lg-4">
     <div class="de-card">
-      <h2 class="h6 fw-bold mb-3">Create Schedule</h2>
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <h2 id="formHeading" class="h6 fw-bold mb-0">Create Schedule</h2>
+        <button id="resetEditBtn" type="button" class="btn btn-link btn-sm p-0 d-none">Cancel Edit</button>
+      </div>
       <form id="schedForm">
+        <input id="editTaskId" type="hidden" value="">
         <div class="mb-2"><label class="form-label small">Application</label><select id="appSel" class="form-select form-select-sm" required></select></div>
         <div class="row g-2 mb-2">
           <div class="col"><label class="form-label small">Action</label><select id="taskType" class="form-select form-select-sm"><option value="start">Start EC2</option><option value="stop">Stop EC2</option></select></div>
@@ -22,17 +26,19 @@
           <input class="form-check-input" type="checkbox" id="authProd">
           <label class="form-check-label small" for="authProd">Authorize production shutdown (if applicable)</label>
         </div>
-        <button type="submit" class="btn btn-sm btn-primary w-100">Save Schedule</button>
+        <button id="saveSchedBtn" type="submit" class="btn btn-sm btn-primary w-100">Save Schedule</button>
       </form>
     </div>
   </div>
   <div class="col-lg-8">
     <div class="de-card h-100">
       <h2 class="h6 fw-bold mb-3">Scheduled Tasks</h2>
-      <table class="table table-sm align-middle mb-0">
-        <thead><tr><th>App</th><th>Action</th><th>Mode</th><th>Time</th><th>Status</th><th></th></tr></thead>
-        <tbody id="schedBody"></tbody>
-      </table>
+      <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0">
+          <thead><tr><th>App</th><th>Action</th><th>Mode</th><th>Time</th><th>Status</th><th></th></tr></thead>
+          <tbody id="schedBody"></tbody>
+        </table>
+      </div>
     </div>
   </div>
 </div>
@@ -40,22 +46,52 @@
 
 {% block scripts %}
 <script>
+let scheduleCache = [];
+
+function clearEditMode() {
+  document.getElementById("editTaskId").value = "";
+  document.getElementById("formHeading").textContent = "Create Schedule";
+  document.getElementById("saveSchedBtn").textContent = "Save Schedule";
+  document.getElementById("appSel").disabled = false;
+  document.getElementById("resetEditBtn").classList.add("d-none");
+}
+
+function startEdit(taskId) {
+  const s = scheduleCache.find(item => item.id === Number(taskId));
+  if (!s) return;
+  document.getElementById("editTaskId").value = String(s.id);
+  document.getElementById("formHeading").textContent = `Edit Schedule #${s.id}`;
+  document.getElementById("saveSchedBtn").textContent = "Update Schedule";
+  document.getElementById("appSel").value = String(s.application_id);
+  document.getElementById("appSel").disabled = true;
+  document.getElementById("taskType").value = s.task_type;
+  document.getElementById("schedMode").value = s.schedule_mode;
+  syncScheduleDateField();
+  document.getElementById("schedDate").value = s.scheduled_date || "";
+  document.getElementById("schedTime").value = (s.scheduled_time || "09:00").slice(0, 5);
+  document.getElementById("schedTz").value = s.timezone || "UTC";
+  document.getElementById("resetEditBtn").classList.remove("d-none");
+}
+
 async function loadSchedules() {
   const res = await DeployEase.api("/api/v1/schedules");
+  scheduleCache = res.data.schedules || [];
   const tbody = document.getElementById("schedBody");
-  tbody.innerHTML = res.data.schedules.length ? res.data.schedules.map(s => `
+  tbody.innerHTML = scheduleCache.length ? scheduleCache.map(s => `
     <tr>
       <td>${DeployEase.escapeHtml(s.application_name)}</td>
       <td><span class="badge ${s.task_type === "start" ? "bg-success" : "bg-warning text-dark"}">${DeployEase.escapeHtml(s.task_type)}</span></td>
       <td>${DeployEase.escapeHtml(s.schedule_mode)}</td>
       <td class="small">${DeployEase.escapeHtml(s.scheduled_date || "")} ${DeployEase.escapeHtml(s.scheduled_time)} (${DeployEase.escapeHtml(s.timezone)})</td>
       <td>${DeployEase.statusBadge(s.status)}</td>
-      <td class="text-end">
+      <td class="text-end text-nowrap">
+        <button class="btn btn-sm btn-outline-primary edit-sched" data-id="${s.id}">Edit</button>
         <button class="btn btn-sm btn-outline-secondary tog-sched" data-id="${s.id}">${s.is_enabled ? "Disable" : "Enable"}</button>
         <button class="btn btn-sm btn-outline-danger del-sched" data-id="${s.id}"><i class="bi bi-trash"></i></button>
       </td>
     </tr>`).join("") : `<tr><td colspan="6" class="text-center text-muted py-3">No scheduled tasks configured.</td></tr>`;
 
+  document.querySelectorAll(".edit-sched").forEach(b => b.addEventListener("click", () => startEdit(b.dataset.id)));
   document.querySelectorAll(".tog-sched").forEach(b => b.addEventListener("click", async () => {
     try {
       await DeployEase.api(`/api/v1/schedules/${b.dataset.id}/toggle`, { method: "PATCH" });
@@ -84,25 +120,31 @@ document.addEventListener("DOMContentLoaded", async () => {
     await loadSchedules();
   } catch (err) { DeployEase.toast(err.message, "error"); }
   document.getElementById("schedMode").addEventListener("change", syncScheduleDateField);
+  document.getElementById("resetEditBtn").addEventListener("click", clearEditMode);
   syncScheduleDateField();
 });
 
 document.getElementById("schedForm").addEventListener("submit", async (e) => {
   e.preventDefault();
+  const editId = document.getElementById("editTaskId").value;
   try {
-    await DeployEase.api("/api/v1/schedules", {
-      method: "POST",
-      body: {
-        application_id: Number(document.getElementById("appSel").value),
-        task_type: document.getElementById("taskType").value,
-        schedule_mode: document.getElementById("schedMode").value,
-        scheduled_date: document.getElementById("schedDate").value || null,
-        scheduled_time: document.getElementById("schedTime").value,
-        timezone: document.getElementById("schedTz").value,
-        authorize_production: document.getElementById("authProd").checked
-      }
-    });
-    DeployEase.toast("Schedule created.", "success");
+    const payload = {
+      application_id: Number(document.getElementById("appSel").value),
+      task_type: document.getElementById("taskType").value,
+      schedule_mode: document.getElementById("schedMode").value,
+      scheduled_date: document.getElementById("schedDate").value || null,
+      scheduled_time: document.getElementById("schedTime").value,
+      timezone: document.getElementById("schedTz").value,
+      authorize_production: document.getElementById("authProd").checked
+    };
+    if (editId) {
+      await DeployEase.api(`/api/v1/schedules/${editId}`, { method: "PUT", body: payload });
+      DeployEase.toast("Schedule updated.", "success");
+      clearEditMode();
+    } else {
+      await DeployEase.api("/api/v1/schedules", { method: "POST", body: payload });
+      DeployEase.toast("Schedule created.", "success");
+    }
     loadSchedules();
   } catch (err) { DeployEase.toast(err.message, "error"); }
 });

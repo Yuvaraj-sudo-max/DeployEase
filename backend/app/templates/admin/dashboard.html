@@ -1,0 +1,125 @@
+{% extends "layouts/base.html" %}
+{% block title %}Administrator Dashboard{% endblock %}
+{% block page_heading %}Platform Administration Overview{% endblock %}
+
+{% block content %}
+<div class="row g-3 mb-4">
+  <div class="col-6 col-md-3"><div class="de-card"><div class="de-kpi-label">Total Users</div><div id="aUsers" class="de-kpi-value mt-1">—</div></div></div>
+  <div class="col-6 col-md-3"><div class="de-card"><div class="de-kpi-label">Total Applications</div><div id="aApps" class="de-kpi-value mt-1">—</div></div></div>
+  <div class="col-6 col-md-3"><div class="de-card"><div class="de-kpi-label">Deployments (Pass / Fail)</div><div id="aDeps" class="de-kpi-value mt-1">—</div></div></div>
+  <div class="col-6 col-md-3"><div class="de-card"><div class="de-kpi-label">Est. Monthly Cloud Cost</div><div id="aCost" class="de-kpi-value mt-1 text-primary">$0.00</div></div></div>
+  <div class="col-6 col-md-3"><div class="de-card"><div class="de-kpi-label">Active EC2 Instances</div><div id="aEc2" class="de-kpi-value mt-1 text-success">—</div></div></div>
+  <div class="col-6 col-md-3"><div class="de-card"><div class="de-kpi-label">Managed AWS Resources</div><div id="aRes" class="de-kpi-value mt-1">—</div></div></div>
+  <div class="col-6 col-md-3"><div class="de-card"><div class="de-kpi-label">Success Rate</div><div id="aRate" class="de-kpi-value mt-1">—</div></div></div>
+  <div class="col-6 col-md-3"><div class="de-card"><div class="de-kpi-label">Worker Queue</div><div id="aQueue" class="de-kpi-value mt-1 small">—</div></div></div>
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-lg-6">
+    <div class="de-card h-100">
+      <h2 class="h6 fw-bold mb-3">Deployments by Stack</h2>
+      <canvas id="adminStackChart" height="170"></canvas>
+    </div>
+  </div>
+  <div class="col-lg-6">
+    <div class="de-card h-100">
+      <h2 class="h6 fw-bold mb-3">AWS Account Connections</h2>
+      <div class="table-responsive">
+        <table class="table table-sm mb-0">
+          <thead><tr><th>Name</th><th>Account</th><th>Mode</th><th>Limits</th><th>Status</th></tr></thead>
+          <tbody id="awsConnBody"></tbody>
+        </table>
+      </div>
+      <div class="mt-2 text-end"><a href="/aws-accounts" class="small">Manage AWS Accounts &rarr;</a></div>
+    </div>
+  </div>
+</div>
+
+<div class="row g-3">
+  <div class="col-lg-5">
+    <div class="de-card h-100">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <h2 class="h6 fw-bold mb-0">Deployment Templates</h2>
+        <a href="/templates" class="small">Configure</a>
+      </div>
+      <table class="table table-sm mb-0">
+        <thead><tr><th>Template</th><th>Stack</th><th>Version</th><th>Status</th></tr></thead>
+        <tbody id="tplBody"></tbody>
+      </table>
+    </div>
+  </div>
+  <div class="col-lg-7">
+    <div class="de-card h-100">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <h2 class="h6 fw-bold mb-0">Recent Security &amp; Audit Activity</h2>
+        <a href="/admin/activity-logs" class="small">Full Audit Logs</a>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-sm mb-0">
+          <thead><tr><th>Time</th><th>Type</th><th>Activity</th><th>Status</th></tr></thead>
+          <tbody id="actBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener("DOMContentLoaded", async () => {
+  try {
+    const res = await DeployEase.api("/api/v1/admin/overview");
+    const d = res.data;
+    const m = d.metrics;
+    const sys = d.system_status;
+    document.getElementById("aUsers").textContent = `${m.total_users} (${m.active_users} active)`;
+    document.getElementById("aApps").textContent = m.total_applications;
+    document.getElementById("aDeps").textContent = `${m.total_deployments} (${m.successful_deployments}/${m.failed_deployments})`;
+    document.getElementById("aCost").textContent = `$${Number(m.estimated_monthly_cost_usd).toFixed(2)}`;
+    document.getElementById("aEc2").textContent = m.active_ec2_instances;
+    document.getElementById("aRes").textContent = m.total_managed_resources;
+    document.getElementById("aRate").textContent = `${m.success_rate_pct}%`;
+    document.getElementById("aQueue").textContent = `Q:${sys.queued_jobs} · R:${sys.running_jobs} · F:${sys.failed_jobs}`;
+
+    document.getElementById("awsConnBody").innerHTML = d.aws_connections.length ? d.aws_connections.map(a => `
+      <tr>
+        <td>${DeployEase.escapeHtml(a.account_name)}</td>
+        <td><code>${DeployEase.escapeHtml(a.aws_account_id)}</code></td>
+        <td class="small">${DeployEase.escapeHtml(a.connection_type)}</td>
+        <td class="small">${a.max_instances} EC2 / $${a.monthly_spending_limit_usd}</td>
+        <td>${DeployEase.statusBadge(a.status)}</td>
+      </tr>`).join("") : `<tr><td colspan="5" class="text-center text-muted py-3">No custom AWS accounts registered.</td></tr>`;
+
+    document.getElementById("tplBody").innerHTML = d.templates.map(t => `
+      <tr>
+        <td>${DeployEase.escapeHtml(t.template_name)}</td>
+        <td>${DeployEase.escapeHtml(t.application_type)}</td>
+        <td>${DeployEase.escapeHtml(t.version)}</td>
+        <td>${DeployEase.statusBadge(t.status)}</td>
+      </tr>`).join("");
+
+    document.getElementById("actBody").innerHTML = d.recent_activity.length ? d.recent_activity.map(l => `
+      <tr>
+        <td class="small text-muted">${DeployEase.formatDate(l.created_at)}</td>
+        <td class="small">${DeployEase.escapeHtml(l.activity_type)}</td>
+        <td class="small">${DeployEase.escapeHtml(l.activity)}</td>
+        <td>${DeployEase.statusBadge(l.activity_status)}</td>
+      </tr>`).join("") : `<tr><td colspan="4" class="text-center text-muted py-3">No recent activity.</td></tr>`;
+
+    const stacks = Object.keys(d.analytics.by_stack || {});
+    const counts = Object.values(d.analytics.by_stack || {});
+    if (window.Chart) {
+      new Chart(document.getElementById("adminStackChart"), {
+        type: "bar",
+        data: {
+          labels: stacks.length ? stacks : ["No Deployments"],
+          datasets: [{ label: "Deployments", data: counts.length ? counts : [0], backgroundColor: "#2563eb" }]
+        },
+        options: { responsive: true, plugins: { legend: { display: false } } }
+      });
+    }
+  } catch (err) { DeployEase.toast(err.message, "error"); }
+});
+</script>
+{% endblock %}

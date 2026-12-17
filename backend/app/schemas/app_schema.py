@@ -13,11 +13,16 @@ BRANCH_RE = re.compile(r"^[a-zA-Z0-9._/\-]{1,120}$")
 
 class ApplicationCreateRequest(BaseModel):
     app_name: str = Field(..., min_length=2, max_length=80)
+    app_version: str = Field(default="1.0.0", min_length=1, max_length=32)
     description: str | None = Field(default="", max_length=2000)
-    repository_url: str = Field(..., min_length=19, max_length=500)
+    source_type: str = Field(default="github", pattern="^(zip_upload|github)$")
+    repository_url: str | None = Field(default=None, max_length=500)
     branch_name: str = Field(default="main", min_length=1, max_length=120)
-    deployment_type: str = Field(..., pattern="^(php|laravel|flask|nodejs|wordpress)$")
+    deployment_type: str = Field(
+        ..., pattern="^(static_html|php|laravel|flask|django|nodejs|wordpress)$"
+    )
     template_id: int = Field(..., ge=1)
+    web_server: str = Field(default="nginx", pattern="^(apache|nginx)$")
     environment_type: str = Field(
         default="development", pattern="^(development|testing|production)$"
     )
@@ -79,7 +84,9 @@ class GitHubConnectRequest(BaseModel):
 
 class TemplateCreateRequest(BaseModel):
     template_name: str = Field(..., min_length=2, max_length=120)
-    application_type: str = Field(..., pattern="^(php|laravel|flask|nodejs|wordpress)$")
+    application_type: str = Field(
+        ..., pattern="^(static_html|php|laravel|flask|django|nodejs|wordpress)$"
+    )
     description: str = Field(default="", max_length=2000)
     script_path: str = Field(..., min_length=5, max_length=255)
     default_port: int = Field(default=80, ge=1, le=65535)

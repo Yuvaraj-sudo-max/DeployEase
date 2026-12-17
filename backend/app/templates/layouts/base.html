@@ -29,11 +29,17 @@
         <a class="de-nav-link {% if request.path == '/github' %}active{% endif %}" href="/github">
           <i class="bi bi-git"></i><span class="de-nav-label">GitHub Repos</span>
         </a>
+        <a class="de-nav-link {% if request.path == '/uploads' %}active{% endif %}" href="/uploads">
+          <i class="bi bi-file-earmark-zip"></i><span class="de-nav-label">ZIP Uploads</span>
+        </a>
         <a class="de-nav-link {% if request.path == '/templates' %}active{% endif %}" href="/templates">
           <i class="bi bi-layers"></i><span class="de-nav-label">Templates</span>
         </a>
 
         <div class="de-nav-section">Deployments</div>
+        <a class="de-nav-link {% if request.path == '/deploy/new' %}active{% endif %}" href="/deploy/new">
+          <i class="bi bi-stars"></i><span class="de-nav-label">New Deployment</span>
+        </a>
         <a class="de-nav-link {% if request.path == '/deploy' %}active{% endif %}" href="/deploy">
           <i class="bi bi-rocket-takeoff"></i><span class="de-nav-label">Deploy App</span>
         </a>
@@ -60,6 +66,9 @@
         <a class="de-nav-link {% if request.path == '/resources' %}active{% endif %}" href="/resources">
           <i class="bi bi-diagram-3"></i><span class="de-nav-label">AWS Resources</span>
         </a>
+        <a class="de-nav-link {% if request.path == '/aws-accounts' %}active{% endif %}" href="/aws-accounts">
+          <i class="bi bi-shield-lock"></i><span class="de-nav-label">AWS Accounts</span>
+        </a>
         <a class="de-nav-link {% if request.path == '/costs' %}active{% endif %}" href="/costs">
           <i class="bi bi-currency-dollar"></i><span class="de-nav-label">Cost Estimation</span>
         </a>
@@ -72,6 +81,9 @@
 
         {% if current_user.is_authenticated and current_user.is_admin %}
         <div class="de-nav-section">Administration</div>
+        <a class="de-nav-link {% if request.path == '/admin' %}active{% endif %}" href="/admin">
+          <i class="bi bi-speedometer2"></i><span class="de-nav-label">Admin Dashboard</span>
+        </a>
         <a class="de-nav-link {% if request.path == '/admin/users' %}active{% endif %}" href="/admin/users">
           <i class="bi bi-people"></i><span class="de-nav-label">Users &amp; RBAC</span>
         </a>

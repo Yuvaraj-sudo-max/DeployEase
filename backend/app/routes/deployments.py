@@ -14,9 +14,13 @@ from ..models import (
     ApplicationPermission,
     BackgroundJob,
     Deployment,
+    DeploymentConfiguration,
     DeploymentEvent,
     DeploymentLog,
+    Ec2Instance,
+    HealthMonitoring,
 )
+from ..models.base import utcnow
 from ..services.deployment_service import DeploymentEngineError, compare_deployments
 from ..utils.responses import api_error, api_success
 
@@ -24,11 +28,14 @@ deployments_api_bp = Blueprint("deployments_api", __name__, url_prefix="/api/v1/
 
 
 def _serialize_deployment(d: Deployment) -> dict:
+    app = d.application
     return {
         "id": d.id,
         "application_id": d.application_id,
-        "application_name": d.application.app_name if d.application else None,
-        "repository_url": d.application.repository_url if d.application else None,
+        "application_name": app.app_name if app else None,
+        "application_type": app.deployment_type if app else None,
+        "source_type": app.source_type if app else None,
+        "repository_url": app.repository_url if app else None,
         "branch": d.repository_branch,
         "commit_id": d.commit_id,
         "commit_message": d.commit_message,
@@ -37,9 +44,11 @@ def _serialize_deployment(d: Deployment) -> dict:
         "region": d.region,
         "instance_id": d.instance_id,
         "instance_type": d.instance_type,
+        "storage_gb": d.storage_gb,
         "public_ip": d.public_ip,
-        "application_url": d.application_url,
+        "application_url": d.application_url if d.deployment_status == "RUNNING" else None,
         "deployment_status": d.deployment_status,
+        "progress_pct": d.progress_pct,
         "error_summary": d.error_summary,
         "deployed_by": d.deployed_by,
         "deployed_by_name": d.deployer.name if d.deployer else str(d.deployed_by),
@@ -47,6 +56,47 @@ def _serialize_deployment(d: Deployment) -> dict:
         "completed_at": d.completed_at.isoformat() if d.completed_at else None,
         "deployment_duration": d.deployment_duration,
     }
+
+
+def _build_stage_checklist(dep: Deployment, events: list[DeploymentEvent]) -> list[dict]:
+    """Derive human-readable Section 12 milestone status strictly from recorded events."""
+    seen_statuses = {e.to_status for e in events}
+    milestones = [
+        ("VALIDATING", "Application validation"),
+        ("AUTHORIZING", "AWS authorization"),
+        ("UPLOADING", "Source preparation & transfer"),
+        ("PROVISIONING", "Security Group & EC2 provisioning"),
+        ("INITIALIZING", "OS & SSM initialization"),
+        ("INSTALLING", "Dependency installation"),
+        ("TRANSFERRING", "Application transfer"),
+        ("CONFIGURING", "Web server configuration"),
+        ("STARTING", "Application startup"),
+        ("HEALTH_CHECKING", "Health verification"),
+    ]
+    current = dep.deployment_status
+    reached_running = current == "RUNNING" or "RUNNING" in seen_statuses
+    result = []
+    for idx, (code, label) in enumerate(milestones):
+        if reached_running:
+            state = "COMPLETE"
+        elif current == "FAILED":
+            if code in seen_statuses:
+                # If failure occurred immediately after this step started and never reached next, mark FAILED on the last seen step
+                next_codes = [m[0] for m in milestones[idx + 1 :]]
+                has_later = any(c in seen_statuses for c in next_codes)
+                state = "COMPLETE" if has_later else "FAILED"
+            else:
+                state = "PENDING"
+        elif current == "CANCELLED":
+            state = "COMPLETE" if code in seen_statuses else "CANCELLED"
+        elif code == current:
+            state = "IN_PROGRESS"
+        elif code in seen_statuses:
+            state = "COMPLETE"
+        else:
+            state = "PENDING"
+        result.append({"stage": code, "label": label, "status": state})
+    return result
 
 
 @deployments_api_bp.get("")
@@ -109,7 +159,63 @@ def get_deployment(deployment_id: int):
         .order_by(DeploymentEvent.id.asc())
         .all()
     )
+    ec2_rec = Ec2Instance.query.filter_by(deployment_id=dep.id).first()
+    cfg_rec = DeploymentConfiguration.query.filter_by(deployment_id=dep.id).first()
+    latest_health = (
+        HealthMonitoring.query.filter_by(deployment_id=dep.id)
+        .order_by(HealthMonitoring.checked_at.desc())
+        .first()
+    )
+
+    est_remaining = None
+    if 0 < (dep.progress_pct or 0) < 100 and dep.deployed_at and dep.deployment_status not in ("FAILED", "CANCELLED"):
+        elapsed = max(1.0, (utcnow() - dep.deployed_at).total_seconds())
+        est_remaining = max(1, int(elapsed * (100 - dep.progress_pct) / dep.progress_pct))
+
     data = _serialize_deployment(dep)
+    data["estimated_remaining_seconds"] = est_remaining
+    data["stage_checklist"] = _build_stage_checklist(dep, events)
+    data["ec2_instance"] = (
+        {
+            "instance_id": ec2_rec.instance_id,
+            "state": ec2_rec.state,
+            "ssm_status": ec2_rec.ssm_status,
+            "public_ip": ec2_rec.public_ip,
+            "private_ip": ec2_rec.private_ip,
+            "vcpu": ec2_rec.vcpu,
+            "ram_gib": ec2_rec.ram_gib,
+            "ami_id": ec2_rec.ami_id,
+        }
+        if ec2_rec
+        else None
+    )
+    data["infrastructure"] = (
+        {
+            "os_name": cfg_rec.os_name,
+            "web_server": cfg_rec.web_server,
+            "ebs_size_gb": cfg_rec.ebs_size_gb,
+            "ebs_volume_type": cfg_rec.ebs_volume_type,
+            "resource_profile": cfg_rec.resource_profile,
+        }
+        if cfg_rec
+        else {
+            "os_name": "Ubuntu 24.04 LTS",
+            "web_server": app.web_server or "nginx",
+            "ebs_size_gb": dep.storage_gb,
+            "ebs_volume_type": "gp3",
+            "resource_profile": "development",
+        }
+    )
+    data["health"] = (
+        {
+            "health_status": latest_health.health_status,
+            "response_status": latest_health.response_status,
+            "response_time_ms": latest_health.response_time,
+            "checked_at": latest_health.checked_at.isoformat(),
+        }
+        if latest_health
+        else {"health_status": "Unknown"}
+    )
     data["events"] = [
         {
             "id": e.id,
@@ -134,19 +240,28 @@ def cancel_deployment(deployment_id: int):
     if not app or not user_has_app_access(current_user, app, "deploy"):
         return api_error("ACCESS_DENIED", "Access denied.", 403)
 
-    if dep.deployment_status not in ("PENDING", "VALIDATING"):
+    if dep.deployment_status not in ("PENDING", "VALIDATING", "AUTHORIZING", "UPLOADING"):
         return api_error(
             "CANNOT_CANCEL",
             f"Cannot cancel deployment in '{dep.deployment_status}' state.",
             400,
         )
 
+    prev_status = dep.deployment_status
     BackgroundJob.query.filter_by(deployment_id=dep.id, status="QUEUED").update(
         {"status": "CANCELLED"}
     )
-    dep.deployment_status = "FAILED"
+    dep.deployment_status = "CANCELLED"
     dep.error_summary = "Cancelled by user prior to provisioning."
     app.current_status = "Stopped"
+    db.session.add(
+        DeploymentEvent(
+            deployment_id=dep.id,
+            from_status=prev_status,
+            to_status="CANCELLED",
+            message="Deployment cancelled safely prior to provisioning.",
+        )
+    )
     db.session.commit()
     return api_success({"message": "Deployment cancelled."})
 

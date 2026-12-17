@@ -40,8 +40,14 @@ from .validation_service import run_pre_deployment_validation
 ACTIVE_DEPLOYMENT_STATUSES = (
     "PENDING",
     "VALIDATING",
+    "AUTHORIZING",
+    "UPLOADING",
     "PROVISIONING",
+    "INITIALIZING",
     "INSTALLING",
+    "TRANSFERRING",
+    "CONFIGURING",
+    "STARTING",
     "DEPLOYING",
     "HEALTH_CHECKING",
     "ROLLING_BACK",
@@ -81,9 +87,13 @@ def append_deployment_log(
 def transition_deployment_status(
     deployment: Deployment, new_status: str, message: str
 ) -> None:
-    """Record deployment state transition and timeline event."""
+    """Record deployment state transition, progress percentage, and timeline event."""
+    from .deployment_engine import STAGE_PROGRESS_MAP
+
     old_status = deployment.deployment_status
     deployment.deployment_status = new_status
+    if new_status in STAGE_PROGRESS_MAP:
+        deployment.progress_pct = STAGE_PROGRESS_MAP[new_status]
     db.session.add(
         DeploymentEvent(
             deployment_id=deployment.id,
@@ -145,6 +155,7 @@ def enqueue_deployment(
         ami_id=ami_id,
         repository_branch=target_branch,
         deployment_status="PENDING",
+        progress_pct=0,
         deployed_by=user_id,
         deployed_at=utcnow(),
     )
@@ -252,178 +263,10 @@ def _build_remote_deploy_commands(
 
 
 def execute_deployment_job(job: BackgroundJob) -> None:
-    """Execute full asynchronous deployment lifecycle inside worker.py."""
-    deployment = db.session.get(Deployment, job.deployment_id)
-    application = db.session.get(Application, job.application_id)
-    if not deployment or not application:
-        raise ValueError("Deployment or Application record missing.")
+    """Delegate background deployment execution to the unified Stage 10 deployment engine."""
+    from .deployment_engine import execute_deployment_pipeline
 
-    template = db.session.get(DeploymentTemplate, deployment.template_id)
-    repo_token = get_decrypted_repo_token(application)
-    env_map = get_decrypted_env_map(application.id)
-    secrets_to_redact = ([repo_token] if repo_token else []) + list(env_map.values())
-
-    try:
-        # Step 1: Pre-Deployment Validation
-        transition_deployment_status(deployment, "VALIDATING", "Running pre-deployment validation checks.")
-        validation = run_pre_deployment_validation(
-            application,
-            region=deployment.region,
-            instance_type=deployment.instance_type,
-            storage_gb=deployment.storage_gb,
-            branch_override=deployment.repository_branch,
-        )
-        append_deployment_log(
-            deployment.id,
-            f"Pre-deployment validation result: {validation['overall_status']}",
-            level="INFO" if validation["can_deploy"] else "ERROR",
-            stage="VALIDATION",
-        )
-        if not validation["can_deploy"]:
-            failed_msgs = "; ".join(
-                c["message"] for c in validation["checks"] if c["status"] == "FAILED"
-            )
-            raise DeploymentEngineError("VALIDATION_FAILED", failed_msgs)
-
-        # Capture Git commit metadata & environment snapshot
-        try:
-            commit_info = get_branch_commit(
-                application.repository_url, deployment.repository_branch, repo_token
-            )
-            deployment.commit_id = commit_info["sha"]
-            deployment.commit_message = commit_info["message"]
-        except GitHubIntegrationError as exc:
-            append_deployment_log(deployment.id, f"Commit lookup warning: {exc.message}", "WARNING", "GITHUB")
-        snapshot_env_for_deployment(application.id, deployment.id)
-
-        # Step 2: Provision or reuse EC2 Infrastructure
-        transition_deployment_status(deployment, "PROVISIONING", "Provisioning AWS EC2 infrastructure.")
-        reuse_existing = bool((job.payload_json or {}).get("redeploy")) and application.active_deployment_id
-        prev_dep = db.session.get(Deployment, application.active_deployment_id) if reuse_existing else None
-
-        if prev_dep and prev_dep.instance_id:
-            live = get_instance_live_status(prev_dep.instance_id, deployment.region)
-            if live.get("state") in ("running", "stopped"):
-                deployment.instance_id = prev_dep.instance_id
-                deployment.security_group_id = prev_dep.security_group_id
-                deployment.public_ip = live.get("public_ip")
-                append_deployment_log(
-                    deployment.id,
-                    f"Reusing existing EC2 instance {deployment.instance_id} (state={live.get('state')}).",
-                    "INFO",
-                    "PROVISIONING",
-                )
-
-        if not deployment.instance_id:
-            ami_id = resolve_ubuntu_ami(deployment.region, deployment.ami_id)
-            deployment.ami_id = ami_id
-            sg_id = create_security_group(
-                application, deployment.region, deployment.deployed_by, deployment.id
-            )
-            deployment.security_group_id = sg_id
-            launch = launch_ec2_instance(
-                application, deployment, deployment.deployed_by, sg_id, ami_id
-            )
-            deployment.instance_id = launch["instance_id"]
-            deployment.public_ip = launch["public_ip"]
-            append_deployment_log(
-                deployment.id,
-                f"Provisioned EC2 {deployment.instance_id} ({deployment.public_ip}) with SG {sg_id}.",
-                "SUCCESS",
-                "PROVISIONING",
-            )
-
-        db.session.commit()
-
-        # Step 3 & 4: Remote Installation & Deployment
-        transition_deployment_status(deployment, "INSTALLING", "Installing software stack and dependencies.")
-        commands = _build_remote_deploy_commands(
-            application, deployment, template, env_map, repo_token
-        )
-        transition_deployment_status(deployment, "DEPLOYING", "Deploying source code and starting service.")
-        exec_result = execute_remote_commands(
-            deployment.instance_id, deployment.region, commands
-        )
-        if exec_result.get("stdout"):
-            append_deployment_log(
-                deployment.id,
-                exec_result["stdout"],
-                "INFO",
-                "DEPLOYING",
-                extra_secrets=secrets_to_redact,
-            )
-        if exec_result.get("stderr"):
-            append_deployment_log(
-                deployment.id,
-                exec_result["stderr"],
-                "WARNING" if exec_result["exit_code"] == 0 else "ERROR",
-                "DEPLOYING",
-                extra_secrets=secrets_to_redact,
-            )
-        if exec_result.get("status") != "Success" or exec_result.get("exit_code") != 0:
-            raise DeploymentEngineError(
-                "REMOTE_DEPLOY_FAILED",
-                f"Remote deployment script failed with status {exec_result.get('status')} (exit={exec_result.get('exit_code')}).",
-            )
-
-        # Step 5: HTTP Health Check (NEVER report RUNNING before health check passes)
-        transition_deployment_status(deployment, "HEALTH_CHECKING", "Verifying application HTTP availability.")
-        app_url = f"http://{deployment.public_ip}{application.health_check_path or '/'}"
-        deployment.application_url = f"http://{deployment.public_ip}/"
-        db.session.commit()
-
-        probe = run_single_health_check(application, deployment, target_url=app_url)
-        if probe.health_status != "Healthy":
-            raise DeploymentEngineError(
-                "HEALTH_CHECK_FAILED",
-                f"Application health probe failed: {probe.error_detail or probe.response_status}",
-            )
-
-        # Step 6: Mark RUNNING
-        completed = utcnow()
-        deployment.completed_at = completed
-        deployment.deployment_duration = int((completed - deployment.deployed_at).total_seconds())
-        application.current_status = "Running"
-        application.active_deployment_id = deployment.id
-        transition_deployment_status(deployment, "RUNNING", f"Application running at {deployment.application_url}")
-        append_deployment_log(
-            deployment.id,
-            f"Deployment succeeded in {deployment.deployment_duration}s at {deployment.application_url}",
-            "SUCCESS",
-            "COMPLETE",
-        )
-        create_notification(
-            user_id=deployment.deployed_by,
-            title=f"Deployment Successful: {application.app_name}",
-            message=f"Deployment #{deployment.id} is live at {deployment.application_url}.",
-            notification_type="success",
-            application_id=application.id,
-            deployment_id=deployment.id,
-        )
-
-    except Exception as exc:
-        completed = utcnow()
-        deployment.completed_at = completed
-        deployment.deployment_duration = int((completed - deployment.deployed_at).total_seconds())
-        deployment.error_summary = redact_secrets(str(exc), extra_secrets=secrets_to_redact)
-        application.current_status = "Failed"
-        transition_deployment_status(deployment, "FAILED", deployment.error_summary[:500])
-        append_deployment_log(
-            deployment.id,
-            f"Deployment failed: {deployment.error_summary}",
-            "ERROR",
-            "FAILURE",
-            extra_secrets=secrets_to_redact,
-        )
-        create_notification(
-            user_id=deployment.deployed_by,
-            title=f"Deployment Failed: {application.app_name}",
-            message=f"Deployment #{deployment.id} failed: {deployment.error_summary[:300]}",
-            notification_type="error",
-            application_id=application.id,
-            deployment_id=deployment.id,
-        )
-        raise
+    execute_deployment_pipeline(job)
 
 
 def compare_deployments(left: Deployment, right: Deployment) -> dict[str, Any]:

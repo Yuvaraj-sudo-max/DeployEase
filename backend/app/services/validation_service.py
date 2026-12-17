@@ -26,6 +26,7 @@ VALID_AWS_REGIONS = {
     "us-west-1",
     "us-west-2",
     "ap-south-1",
+    "ap-south-2",
     "ap-southeast-1",
     "eu-west-1",
     "eu-central-1",
@@ -287,6 +288,20 @@ def _validate_stack_files(
         else:
             checks.append(
                 _check("application_files", "FAILED", "Missing package.json in repository root.", "Node.js deployments require package.json.")
+            )
+    elif app_type == "static_html":
+        if "index.html" in root_files:
+            checks.append(_check("application_files", "PASSED", "Found index.html for static website."))
+        else:
+            checks.append(
+                _check("application_files", "WARNING", "index.html not found in root.", "Verify DOCUMENT_ROOT points to the directory containing index.html.")
+            )
+    elif app_type == "django":
+        if "manage.py" in root_files:
+            checks.append(_check("application_files", "PASSED", "Found manage.py for Django application."))
+        else:
+            checks.append(
+                _check("application_files", "FAILED", "Missing manage.py in repository root.", "Django deployments require manage.py.")
             )
     elif app_type == "wordpress":
         if "wp-config.php" in root_files or "wp-content" in root_files or root_files:

@@ -5,15 +5,142 @@ from __future__ import annotations
 from flask import Blueprint, request
 from flask_login import current_user
 
+from sqlalchemy import func
+
 from ..extensions import db
 from ..middleware.rbac import admin_required
-from ..models import ActivityLog, Application, ApplicationPermission, PlatformSetting, User
+from ..models import (
+    ActivityLog,
+    Application,
+    ApplicationArtifact,
+    ApplicationPermission,
+    AwsAccount,
+    BackgroundJob,
+    Deployment,
+    DeploymentTemplate,
+    EbsVolume,
+    Ec2Instance,
+    PlatformSetting,
+    ResourceTracking,
+    User,
+)
 from ..schemas.auth_schema import AdminUserUpdateRequest
 from ..services.audit_service import log_activity
 from ..services.aws_ec2_service import AWSProvisioningError, verify_aws_connection
+from ..services.cost_service import get_cost_overview
 from ..utils.responses import api_error, api_success
 
 admin_api_bp = Blueprint("admin_api", __name__, url_prefix="/api/v1/admin")
+
+
+@admin_api_bp.get("/overview")
+@admin_required
+def admin_overview():
+    """Return Section 20 administrator overview metrics, analytics, AWS connections, and audit summary."""
+    total_users = User.query.count()
+    active_users = User.query.filter_by(is_active=True).count()
+    total_apps = Application.query.filter_by(is_deleted=False).count()
+    total_deps = Deployment.query.count()
+    successful_deps = Deployment.query.filter(
+        Deployment.deployment_status.in_(("RUNNING", "ROLLED_BACK"))
+    ).count()
+    failed_deps = Deployment.query.filter_by(deployment_status="FAILED").count()
+
+    active_ec2 = ResourceTracking.query.filter_by(
+        resource_type="ec2_instance", resource_status="running"
+    ).count()
+    tracked_resources = ResourceTracking.query.filter(
+        ResourceTracking.resource_status.notin_(("terminated", "deleted"))
+    ).count()
+    active_ebs = EbsVolume.query.filter(EbsVolume.status != "deleted").count()
+    s3_artifacts = ApplicationArtifact.query.count()
+    total_resources = tracked_resources + active_ebs + s3_artifacts
+
+    cost_data = get_cost_overview(user=None)
+
+    queued_jobs = BackgroundJob.query.filter_by(status="QUEUED").count()
+    running_jobs = BackgroundJob.query.filter_by(status="RUNNING").count()
+    failed_jobs = BackgroundJob.query.filter_by(status="FAILED").count()
+    completed_jobs = BackgroundJob.query.filter_by(status="COMPLETED").count()
+
+    status_rows = (
+        db.session.query(Deployment.deployment_status, func.count(Deployment.id))
+        .group_by(Deployment.deployment_status)
+        .all()
+    )
+    stack_rows = (
+        db.session.query(DeploymentTemplate.application_type, func.count(Deployment.id))
+        .join(Deployment, Deployment.template_id == DeploymentTemplate.id)
+        .group_by(DeploymentTemplate.application_type)
+        .all()
+    )
+
+    aws_accounts = AwsAccount.query.order_by(AwsAccount.created_at.desc()).limit(20).all()
+    templates = DeploymentTemplate.query.order_by(DeploymentTemplate.id.asc()).all()
+    recent_logs = ActivityLog.query.order_by(ActivityLog.created_at.desc()).limit(15).all()
+
+    return api_success(
+        {
+            "metrics": {
+                "total_users": total_users,
+                "active_users": active_users,
+                "total_applications": total_apps,
+                "total_deployments": total_deps,
+                "successful_deployments": successful_deps,
+                "failed_deployments": failed_deps,
+                "success_rate_pct": round((successful_deps / total_deps) * 100.0, 1) if total_deps else 0.0,
+                "active_ec2_instances": active_ec2,
+                "total_managed_resources": total_resources,
+                "estimated_monthly_cost_usd": cost_data["summary"]["projected_monthly_cost_usd"],
+                "estimated_accrued_cost_usd": cost_data["summary"]["total_estimated_cost_usd"],
+            },
+            "system_status": {
+                "database": "healthy",
+                "queued_jobs": queued_jobs,
+                "running_jobs": running_jobs,
+                "failed_jobs": failed_jobs,
+                "completed_jobs": completed_jobs,
+            },
+            "analytics": {
+                "by_status": {st: cnt for st, cnt in status_rows},
+                "by_stack": {stk: cnt for stk, cnt in stack_rows},
+            },
+            "aws_connections": [
+                {
+                    "id": a.id,
+                    "account_name": a.account_name,
+                    "aws_account_id": a.aws_account_id,
+                    "connection_type": a.connection_type,
+                    "default_region": a.default_region,
+                    "status": a.status,
+                    "max_instances": a.max_instances,
+                    "monthly_spending_limit_usd": float(a.monthly_spending_limit_usd),
+                }
+                for a in aws_accounts
+            ],
+            "templates": [
+                {
+                    "id": t.id,
+                    "template_name": t.template_name,
+                    "application_type": t.application_type,
+                    "version": t.version,
+                    "status": t.status,
+                }
+                for t in templates
+            ],
+            "recent_activity": [
+                {
+                    "id": log.id,
+                    "user_id": log.user_id,
+                    "activity": log.activity,
+                    "activity_type": log.activity_type,
+                    "activity_status": log.activity_status,
+                    "created_at": log.created_at.isoformat(),
+                }
+                for log in recent_logs
+            ],
+        }
+    )
 
 
 @admin_api_bp.get("/users")

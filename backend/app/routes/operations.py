@@ -11,8 +11,8 @@ from ..models import Application, Notification, ScheduledTask
 from ..schemas.app_schema import ScheduleCreateRequest
 from ..services.audit_service import log_activity
 from ..services.cost_service import get_cost_overview
-from ..services.resource_service import list_managed_resources
-from ..services.scheduler_service import SchedulerError, create_scheduled_task
+from ..services.resource_service import list_managed_resources, sync_live_ec2_inventory
+from ..services.scheduler_service import SchedulerError, create_scheduled_task, update_scheduled_task
 from ..utils.responses import api_error, api_success
 
 ops_api_bp = Blueprint("ops_api", __name__, url_prefix="/api/v1")
@@ -144,6 +144,43 @@ def create_schedule():
         return api_error(exc.code, exc.message, exc.status_code)
 
 
+@ops_api_bp.put("/schedules/<int:task_id>")
+@login_required
+def edit_schedule(task_id: int):
+    task = db.session.get(ScheduledTask, task_id)
+    if not task:
+        return api_error("NOT_FOUND", "Scheduled task not found.", 404)
+    app = db.session.get(Application, task.application_id)
+    if not app or not user_has_app_access(current_user, app, "manage"):
+        return api_error("ACCESS_DENIED", "Access denied.", 403)
+    body = request.get_json(silent=True) or {}
+    try:
+        updated = update_scheduled_task(
+            task=task,
+            application=app,
+            user_id=current_user.id,
+            task_type=body.get("task_type"),
+            schedule_mode=body.get("schedule_mode"),
+            scheduled_time_str=body.get("scheduled_time"),
+            timezone_name=body.get("timezone"),
+            scheduled_date_str=body.get("scheduled_date"),
+            authorize_production=bool(body.get("authorize_production", False)),
+        )
+        return api_success(
+            {
+                "id": updated.id,
+                "task_type": updated.task_type,
+                "schedule_mode": updated.schedule_mode,
+                "scheduled_date": updated.scheduled_date.isoformat() if updated.scheduled_date else None,
+                "scheduled_time": updated.scheduled_time.strftime("%H:%M:%S"),
+                "timezone": updated.timezone,
+                "status": updated.status,
+            }
+        )
+    except SchedulerError as exc:
+        return api_error(exc.code, exc.message, exc.status_code)
+
+
 @ops_api_bp.patch("/schedules/<int:task_id>/toggle")
 @login_required
 def toggle_schedule(task_id: int):
@@ -192,3 +229,11 @@ def list_resources():
         user=current_user, application_id=app_id, resource_type=resource_type
     )
     return api_success({"resources": items})
+
+
+@ops_api_bp.post("/resources/sync")
+@login_required
+def sync_resources():
+    """Refresh live EC2 states and IP addresses from AWS."""
+    result = sync_live_ec2_inventory(user=current_user)
+    return api_success(result)

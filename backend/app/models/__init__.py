@@ -6,6 +6,16 @@ from .application import (
     EnvironmentConfiguration,
     GitHubConnection,
 )
+from .aws_infra import (
+    ApplicationArtifact,
+    AwsAccount,
+    AwsRoleConnection,
+    CostEstimate,
+    DeploymentConfiguration,
+    EbsVolume,
+    Ec2Instance,
+    SecurityGroup,
+)
 from .deployment import (
     BackgroundJob,
     Deployment,
@@ -27,17 +37,27 @@ from .operations import (
 )
 from .user import ApplicationPermission, PasswordResetToken, User
 
+EnvironmentVariable = EnvironmentConfiguration
+
 __all__ = [
     "ActivityLog",
     "Application",
+    "ApplicationArtifact",
     "ApplicationPermission",
+    "AwsAccount",
+    "AwsRoleConnection",
     "BackgroundJob",
+    "CostEstimate",
     "Deployment",
+    "DeploymentConfiguration",
     "DeploymentEnvSnapshot",
     "DeploymentEvent",
     "DeploymentLog",
     "DeploymentTemplate",
+    "EbsVolume",
+    "Ec2Instance",
     "EnvironmentConfiguration",
+    "EnvironmentVariable",
     "GitHubConnection",
     "HealthMonitoring",
     "IdempotencyKey",
@@ -49,5 +69,6 @@ __all__ = [
     "ResourceTracking",
     "RollbackRecord",
     "ScheduledTask",
+    "SecurityGroup",
     "User",
 ]

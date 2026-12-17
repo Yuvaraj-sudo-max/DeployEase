@@ -8,9 +8,9 @@ from ..models import BackgroundJob
 def dispatch_background_job(job: BackgroundJob) -> None:
     """Route background job execution to the appropriate Stage 8/10/13 service."""
     if job.job_type in ("DEPLOY", "REDEPLOY"):
-        from ..services.deployment_service import execute_deployment_job
+        from ..services.deployment_engine import execute_deployment_pipeline
 
-        execute_deployment_job(job)
+        execute_deployment_pipeline(job)
     elif job.job_type == "ROLLBACK":
         from ..services.rollback_service import execute_rollback_job
 

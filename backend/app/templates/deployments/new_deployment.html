@@ -1,0 +1,351 @@
+{% extends "layouts/base.html" %}
+{% block title %}New Application Deployment{% endblock %}
+{% block page_heading %}NEW APPLICATION DEPLOYMENT — One-Click AWS EC2 Wizard{% endblock %}
+
+{% block content %}
+<div class="row g-3">
+  <div class="col-lg-8">
+    <!-- Section A: Application Information & Source -->
+    <div class="de-card mb-3">
+      <h2 class="h6 fw-bold mb-3">A. Application Information &amp; Source</h2>
+      <div class="row g-2">
+        <div class="col-md-5"><label class="form-label small" for="wAppName">Application Name *</label><input id="wAppName" class="form-control form-control-sm" placeholder="my-web-app" required></div>
+        <div class="col-md-3"><label class="form-label small" for="wAppVersion">Version</label><input id="wAppVersion" class="form-control form-control-sm" value="1.0.0"></div>
+        <div class="col-md-4"><label class="form-label small" for="wEnv">Environment</label>
+          <select id="wEnv" class="form-select form-select-sm"><option value="development">Development</option><option value="testing">Testing</option><option value="production">Production</option></select>
+        </div>
+        <div class="col-12"><label class="form-label small" for="wDesc">Description</label><input id="wDesc" class="form-control form-control-sm" placeholder="Short description of this service"></div>
+      </div>
+
+      <div class="mt-3">
+        <label class="form-label small fw-semibold">Application Source</label>
+        <div class="btn-group btn-group-sm w-100 mb-2">
+          <button type="button" class="btn btn-primary src-tab" data-src="zip_upload"><i class="bi bi-file-earmark-zip"></i> ZIP File Upload</button>
+          <button type="button" class="btn btn-outline-primary src-tab" data-src="github"><i class="bi bi-git"></i> GitHub Repository URL</button>
+        </div>
+        <div id="zipSourcePane">
+          <div class="input-group input-group-sm">
+            <input type="file" id="wZipFile" class="form-control" accept=".zip" aria-label="Upload ZIP Archive">
+            <button type="button" id="wUploadBtn" class="btn btn-outline-primary">Upload &amp; Detect</button>
+          </div>
+          <div class="progress mt-2 d-none" id="wProgWrap" style="height:16px">
+            <div id="wProgBar" class="progress-bar" style="width:0%">0%</div>
+          </div>
+          <div id="wUploadInfo" class="small text-muted mt-1">Supported: .zip archive (scanned for path traversal, symlinks, zip bombs &amp; malware).</div>
+        </div>
+        <div id="gitSourcePane" class="d-none">
+          <div class="row g-2">
+            <div class="col-md-7"><input id="wRepoUrl" class="form-control form-control-sm" placeholder="https://github.com/owner/repo" aria-label="GitHub Repository URL"></div>
+            <div class="col-md-3"><input id="wBranch" class="form-control form-control-sm" value="main" placeholder="Branch" aria-label="Git Branch"></div>
+            <div class="col-md-2"><button type="button" id="wDetectGitBtn" class="btn btn-sm btn-outline-primary w-100">Detect</button></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Section B: Application Type Detection -->
+    <div class="de-card mb-3">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <h2 class="h6 fw-bold mb-0">B. Application Type Detection</h2>
+        <span id="wDetectBadge" class="badge bg-secondary">Awaiting Source</span>
+      </div>
+      <div id="wDetectMessage" class="small text-muted mb-2">Upload a ZIP or inspect a GitHub repository to auto-detect stack, or choose manually below.</div>
+      <div class="row g-2">
+        <div class="col-md-4"><label class="form-label small" for="wAppType">Application Stack *</label>
+          <select id="wAppType" class="form-select form-select-sm">
+            <option value="static_html">Static HTML/CSS/JS</option>
+            <option value="php">PHP</option>
+            <option value="flask">Python Flask</option>
+            <option value="django">Python Django</option>
+            <option value="nodejs">Node.js</option>
+            <option value="laravel">Laravel</option>
+            <option value="wordpress">WordPress</option>
+          </select>
+        </div>
+        <div class="col-md-3"><label class="form-label small" for="wWebServer">Web Server</label>
+          <select id="wWebServer" class="form-select form-select-sm"><option value="nginx">Nginx</option><option value="apache">Apache</option></select>
+        </div>
+        <div class="col-md-3"><label class="form-label small" for="wEntryPoint">Entry Point</label><input id="wEntryPoint" class="form-control form-control-sm" placeholder="app:app / index.html"></div>
+        <div class="col-md-2"><label class="form-label small" for="wPort">Port</label><input id="wPort" type="number" class="form-control form-control-sm" value="80"></div>
+      </div>
+    </div>
+
+    <!-- Section C: Infrastructure & Storage Configuration -->
+    <div class="de-card mb-3">
+      <h2 class="h6 fw-bold mb-3">C. Infrastructure &amp; Storage Configuration</h2>
+      <div class="row g-2 mb-2">
+        <div class="col-md-4"><label class="form-label small" for="wAwsAcct">AWS Account Connection</label><select id="wAwsAcct" class="form-select form-select-sm"><option value="">Control-Plane Instance Profile</option></select></div>
+        <div class="col-md-4"><label class="form-label small" for="wRegion">AWS Region</label><select id="wRegion" class="form-select form-select-sm"></select></div>
+        <div class="col-md-4"><label class="form-label small" for="wOs">Operating System</label><select id="wOs" class="form-select form-select-sm"></select></div>
+      </div>
+      <div class="row g-2 mb-2">
+        <div class="col-md-4"><label class="form-label small" for="wProfile">Resource Profile</label><select id="wProfile" class="form-select form-select-sm"></select></div>
+        <div class="col-md-8"><label class="form-label small" for="wInstanceType">EC2 Instance Type (vCPU / RAM / Arch / Rate)</label><select id="wInstanceType" class="form-select form-select-sm"></select></div>
+      </div>
+      <div class="row g-2 align-items-center">
+        <div class="col-md-3"><label class="form-label small" for="wEbsSize">EBS Storage (GiB)</label><input id="wEbsSize" type="number" class="form-control form-control-sm" value="20" min="8" max="16384"></div>
+        <div class="col-md-3"><label class="form-label small" for="wEbsType">Volume Type</label><select id="wEbsType" class="form-select form-select-sm"><option value="gp3">gp3</option><option value="gp2">gp2</option><option value="io2">io2</option></select></div>
+        <div class="col-md-3 pt-3"><div class="form-check"><input class="form-check-input" type="checkbox" id="wEbsEnc" checked><label class="form-check-label small" for="wEbsEnc">Encrypt EBS</label></div></div>
+        <div class="col-md-3 pt-3"><div class="form-check"><input class="form-check-input" type="checkbox" id="wEbsDel" checked><label class="form-check-label small" for="wEbsDel">Delete on Terminate</label></div></div>
+      </div>
+    </div>
+
+    <!-- Section D: Network Configuration -->
+    <div class="de-card">
+      <h2 class="h6 fw-bold mb-3">D. Network &amp; Security Group Rules</h2>
+      <div class="d-flex flex-wrap gap-3 mb-2">
+        <div class="form-check"><input class="form-check-input" type="checkbox" id="wHttp" checked><label class="form-check-label small" for="wHttp">HTTP (TCP 80)</label></div>
+        <div class="form-check"><input class="form-check-input" type="checkbox" id="wHttps"><label class="form-check-label small" for="wHttps">HTTPS (TCP 443)</label></div>
+        <div class="form-check"><input class="form-check-input" type="checkbox" id="wSsh"><label class="form-check-label small" for="wSsh">SSH Fallback (TCP 22 — off by default; uses AWS SSM)</label></div>
+      </div>
+      <div class="row g-2">
+        <div id="wSshCidrBox" class="col-md-6 d-none"><label class="form-label small" for="wSshCidr">Authorized SSH IP CIDR (/32 only, never 0.0.0.0/0)</label><input id="wSshCidr" class="form-control form-control-sm" placeholder="203.0.113.10/32"></div>
+        <div class="col-md-6"><label class="form-label small" for="wCustomPorts">Optional Custom Ports (comma-separated)</label><input id="wCustomPorts" class="form-control form-control-sm" placeholder="8080"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Section E: Deployment Summary & Final Billable Confirmation -->
+  <div class="col-lg-4">
+    <div class="de-card position-sticky" style="top: 76px;">
+      <h2 class="h6 fw-bold mb-3">E. Deployment Summary</h2>
+      <div id="wSummaryBox" class="small mb-3">Loading catalog...</div>
+      <div id="wErrorsBox" class="mb-3"></div>
+      <div class="form-check mb-3">
+        <input class="form-check-input" type="checkbox" id="wConfirmBillable">
+        <label class="form-check-label small fw-semibold" for="wConfirmBillable">
+          I confirm provisioning billable AWS EC2 &amp; EBS resources under the selected account.
+        </label>
+      </div>
+      <button id="wDeployBtn" type="button" class="btn btn-primary w-100 fw-bold py-2">
+        <i class="bi bi-rocket-takeoff-fill"></i> DEPLOY APPLICATION
+      </button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let activeSource = "zip_upload";
+let uploadedArtifactId = null;
+let catalogData = null;
+
+async function refreshCatalog(region = "ap-south-1") {
+  const [catRes, acctRes] = await Promise.all([
+    DeployEase.api(`/api/v1/infrastructure/catalog?region=${encodeURIComponent(region)}`),
+    DeployEase.api("/api/v1/aws-accounts")
+  ]);
+  catalogData = catRes.data;
+
+  const rSel = document.getElementById("wRegion");
+  if (!rSel.options.length) {
+    rSel.innerHTML = catalogData.regions.map(r => `<option value="${r.code}">${r.code} — ${DeployEase.escapeHtml(r.name)}</option>`).join("");
+    rSel.value = region;
+  }
+  const osSel = document.getElementById("wOs");
+  if (!osSel.options.length) {
+    osSel.innerHTML = catalogData.os_options.map(o => `<option value="${o.id}">${DeployEase.escapeHtml(o.name)}</option>`).join("");
+  }
+  const pSel = document.getElementById("wProfile");
+  if (!pSel.options.length) {
+    pSel.innerHTML = Object.entries(catalogData.resource_profiles).map(([k, v]) => `<option value="${k}">${DeployEase.escapeHtml(v.label)} (${v.min_ram_gib} GiB+ RAM / ${v.default_ebs_gb} GiB EBS)</option>`).join("");
+  }
+  const acctSel = document.getElementById("wAwsAcct");
+  acctSel.innerHTML = `<option value="">Control-Plane Instance Profile</option>` +
+    acctRes.data.accounts.map(a => `<option value="${a.id}">${DeployEase.escapeHtml(a.account_name)} (${a.aws_account_id})</option>`).join("");
+
+  const iSel = document.getElementById("wInstanceType");
+  const prevInst = iSel.value || "t3.micro";
+  iSel.innerHTML = catalogData.instances.map(i => `<option value="${i.instance_type}">${i.instance_type} · ${i.vcpu} vCPU · ${i.ram_gib} GiB RAM · ${i.architecture} · $${i.hourly_usd}/hr</option>`).join("");
+  iSel.value = prevInst;
+}
+
+async function evaluateSummary() {
+  const customPorts = document.getElementById("wCustomPorts").value
+    .split(",").map(s => parseInt(s.trim(), 10)).filter(n => !isNaN(n));
+  try {
+    const res = await DeployEase.api("/api/v1/infrastructure/evaluate", {
+      method: "POST",
+      body: {
+        region: document.getElementById("wRegion").value,
+        instance_type: document.getElementById("wInstanceType").value,
+        resource_profile: document.getElementById("wProfile").value,
+        ebs_size_gb: Number(document.getElementById("wEbsSize").value || 20),
+        ebs_volume_type: document.getElementById("wEbsType").value,
+        http_enabled: document.getElementById("wHttp").checked,
+        https_enabled: document.getElementById("wHttps").checked,
+        ssh_enabled: document.getElementById("wSsh").checked,
+        authorized_ssh_cidr: document.getElementById("wSshCidr").value || null,
+        custom_ports: customPorts
+      }
+    });
+    const d = res.data;
+    const spec = d.instance_spec || {};
+    const cost = d.cost_estimate;
+    document.getElementById("wSummaryBox").innerHTML = `
+      <div class="d-flex justify-content-between py-1 border-bottom"><span>Stack</span><strong>${DeployEase.escapeHtml(document.getElementById("wAppType").value)} (${DeployEase.escapeHtml(document.getElementById("wWebServer").value)})</strong></div>
+      <div class="d-flex justify-content-between py-1 border-bottom"><span>Region / OS</span><strong>${DeployEase.escapeHtml(document.getElementById("wRegion").value)} · Ubuntu 24.04</strong></div>
+      <div class="d-flex justify-content-between py-1 border-bottom"><span>EC2 Instance</span><strong>${DeployEase.escapeHtml(spec.instance_type || "—")} (${spec.vcpu || 0} vCPU, ${spec.ram_gib || 0} GiB RAM)</strong></div>
+      <div class="d-flex justify-content-between py-1 border-bottom"><span>EBS Storage</span><strong>${document.getElementById("wEbsSize").value} GiB ${document.getElementById("wEbsType").value}</strong></div>
+      <div class="d-flex justify-content-between py-1 border-bottom"><span>Security Rules</span><strong>${d.security_group_rules.map(r => `${r.description}:${r.port}`).join(", ") || "None"}</strong></div>
+      <div class="d-flex justify-content-between py-1 border-bottom"><span>Est. Hourly</span><strong>$${cost.total_hourly_usd}/hr</strong></div>
+      <div class="d-flex justify-content-between py-1"><span>Est. Monthly</span><strong class="text-primary">$${cost.estimated_monthly_usd}/mo</strong></div>
+      <div class="text-muted mt-2" style="font-size:0.75rem">${DeployEase.escapeHtml(cost.disclaimer)}</div>`;
+
+    const errBox = document.getElementById("wErrorsBox");
+    if (!d.valid) {
+      const alts = d.alternatives.length ? `<div class="mt-1">Compatible alternatives: ${d.alternatives.map(a => `<code>${a.instance_type}</code> (${a.ram_gib} GiB)`).join(", ")}</div>` : "";
+      errBox.innerHTML = `<div class="alert alert-danger py-2 small mb-0">${d.errors.map(e => DeployEase.escapeHtml(e)).join("<br>")}${alts}</div>`;
+    } else {
+      errBox.innerHTML = "";
+    }
+    document.getElementById("wDeployBtn").disabled = !d.valid;
+  } catch (err) {
+    DeployEase.toast(err.message, "error");
+  }
+}
+
+document.querySelectorAll(".src-tab").forEach(btn => {
+  btn.addEventListener("click", () => {
+    activeSource = btn.dataset.src;
+    document.querySelectorAll(".src-tab").forEach(b => {
+      b.classList.toggle("btn-primary", b === btn);
+      b.classList.toggle("btn-outline-primary", b !== btn);
+    });
+    document.getElementById("zipSourcePane").classList.toggle("d-none", activeSource !== "zip_upload");
+    document.getElementById("gitSourcePane").classList.toggle("d-none", activeSource !== "github");
+  });
+});
+
+document.getElementById("wProfile").addEventListener("change", () => {
+  const p = catalogData?.resource_profiles[document.getElementById("wProfile").value];
+  if (p) {
+    document.getElementById("wInstanceType").value = p.recommended_instance;
+    document.getElementById("wEbsSize").value = p.default_ebs_gb;
+  }
+  evaluateSummary();
+});
+
+document.getElementById("wSsh").addEventListener("change", (e) => {
+  document.getElementById("wSshCidrBox").classList.toggle("d-none", !e.target.checked);
+  evaluateSummary();
+});
+
+["wRegion", "wInstanceType", "wEbsSize", "wEbsType", "wHttp", "wHttps", "wSshCidr", "wCustomPorts", "wAppType", "wWebServer"].forEach(id => {
+  document.getElementById(id).addEventListener("change", evaluateSummary);
+});
+
+document.getElementById("wUploadBtn").addEventListener("click", () => {
+  const file = document.getElementById("wZipFile").files[0];
+  if (!file) return DeployEase.toast("Select a ZIP file first.", "warning");
+  const fd = new FormData();
+  fd.append("file", file);
+  const xhr = new XMLHttpRequest();
+  xhr.open("POST", "/api/v1/artifacts/upload", true);
+  const csrf = document.querySelector('meta[name="csrf-token"]')?.getAttribute("content");
+  if (csrf) xhr.setRequestHeader("X-CSRFToken", csrf);
+  document.getElementById("wProgWrap").classList.remove("d-none");
+  xhr.upload.onprogress = (ev) => {
+    if (ev.lengthComputable) {
+      const pct = Math.round((ev.loaded / ev.total) * 100);
+      document.getElementById("wProgBar").style.width = `${pct}%`;
+      document.getElementById("wProgBar").textContent = `${pct}%`;
+    }
+  };
+  xhr.onload = () => {
+    const r = JSON.parse(xhr.responseText || "{}");
+    if (xhr.status >= 200 && xhr.status < 300) {
+      const art = r.data.artifact;
+      uploadedArtifactId = art.id;
+      const det = art.detection_details?.detection || {};
+      document.getElementById("wUploadInfo").innerHTML = `<span class="text-success fw-semibold">Uploaded ${DeployEase.escapeHtml(art.original_filename)} (${(art.file_size_bytes/1024).toFixed(1)} KB) — Clean &amp; Valid</span>`;
+      if (det.detected_type) {
+        document.getElementById("wAppType").value = det.detected_type;
+        document.getElementById("wWebServer").value = det.suggested_web_server || "nginx";
+        document.getElementById("wEntryPoint").value = det.suggested_entry_point || "";
+        document.getElementById("wPort").value = det.suggested_port || 80;
+        document.getElementById("wDetectBadge").className = "badge bg-success";
+        document.getElementById("wDetectBadge").textContent = `Detected: ${det.detected_type}`;
+      } else {
+        document.getElementById("wDetectBadge").className = "badge bg-warning text-dark";
+        document.getElementById("wDetectBadge").textContent = "Selection Required";
+      }
+      document.getElementById("wDetectMessage").textContent = det.message || "";
+      evaluateSummary();
+    } else {
+      DeployEase.toast(r?.error?.message || "Upload failed.", "error");
+    }
+  };
+  xhr.send(fd);
+});
+
+document.getElementById("wDetectGitBtn").addEventListener("click", async () => {
+  try {
+    const res = await DeployEase.api("/api/v1/artifacts/detect-github", {
+      method: "POST",
+      body: { repository_url: document.getElementById("wRepoUrl").value, branch: document.getElementById("wBranch").value }
+    });
+    const det = res.data.detection;
+    if (det.detected_type) {
+      document.getElementById("wAppType").value = det.detected_type;
+      document.getElementById("wDetectBadge").className = "badge bg-success";
+      document.getElementById("wDetectBadge").textContent = `Detected: ${det.detected_type}`;
+    } else {
+      document.getElementById("wDetectBadge").className = "badge bg-warning text-dark";
+      document.getElementById("wDetectBadge").textContent = "Selection Required";
+    }
+    document.getElementById("wDetectMessage").textContent = det.message;
+    evaluateSummary();
+  } catch (err) { DeployEase.toast(err.message, "error"); }
+});
+
+document.getElementById("wDeployBtn").addEventListener("click", async () => {
+  const customPorts = document.getElementById("wCustomPorts").value
+    .split(",").map(s => parseInt(s.trim(), 10)).filter(n => !isNaN(n));
+  try {
+    const acctVal = document.getElementById("wAwsAcct").value;
+    const res = await DeployEase.api("/api/v1/infrastructure/deploy-wizard", {
+      method: "POST",
+      body: {
+        app_name: document.getElementById("wAppName").value,
+        app_version: document.getElementById("wAppVersion").value,
+        description: document.getElementById("wDesc").value,
+        application_type: document.getElementById("wAppType").value,
+        environment_type: document.getElementById("wEnv").value,
+        source_type: activeSource,
+        artifact_id: uploadedArtifactId,
+        repository_url: document.getElementById("wRepoUrl").value || null,
+        branch_name: document.getElementById("wBranch").value || "main",
+        entry_point: document.getElementById("wEntryPoint").value || null,
+        application_port: Number(document.getElementById("wPort").value || 80),
+        web_server: document.getElementById("wWebServer").value,
+        aws_account_record_id: acctVal ? Number(acctVal) : null,
+        region: document.getElementById("wRegion").value,
+        os_id: document.getElementById("wOs").value,
+        resource_profile: document.getElementById("wProfile").value,
+        instance_type: document.getElementById("wInstanceType").value,
+        ebs_size_gb: Number(document.getElementById("wEbsSize").value || 20),
+        ebs_volume_type: document.getElementById("wEbsType").value,
+        ebs_encrypted: document.getElementById("wEbsEnc").checked,
+        ebs_delete_on_termination: document.getElementById("wEbsDel").checked,
+        http_enabled: document.getElementById("wHttp").checked,
+        https_enabled: document.getElementById("wHttps").checked,
+        ssh_enabled: document.getElementById("wSsh").checked,
+        authorized_ssh_cidr: document.getElementById("wSshCidr").value || null,
+        custom_ports: customPorts,
+        confirm_billable: document.getElementById("wConfirmBillable").checked,
+        idempotency_key: `wizard-${Date.now()}`
+      }
+    });
+    DeployEase.toast("One-click deployment queued!", "success");
+    window.location.href = `/deployments/${res.data.deployment_id}`;
+  } catch (err) { DeployEase.toast(err.message, "error"); }
+});
+
+document.addEventListener("DOMContentLoaded", async () => {
+  await refreshCatalog("ap-south-1");
+  await evaluateSummary();
+});
+</script>
+{% endblock %}

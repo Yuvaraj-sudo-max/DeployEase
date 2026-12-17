@@ -70,6 +70,12 @@ def github_page():
     return render_template("applications/github.html")
 
 
+@web_bp.get("/uploads")
+@login_required
+def uploads_page():
+    return render_template("uploads/index.html")
+
+
 @web_bp.get("/templates")
 @login_required
 def templates_page():
@@ -82,10 +88,23 @@ def deploy_configure_page():
     return render_template("deployments/configure.html")
 
 
+@web_bp.get("/deploy/new")
+@login_required
+def new_deployment_wizard_page():
+    return render_template("deployments/new_deployment.html")
+
+
 @web_bp.get("/deployments/<int:deployment_id>")
+@web_bp.get("/deployments/<int:deployment_id>/progress")
 @login_required
 def deployment_progress_page(deployment_id: int):
     return render_template("deployments/progress.html", deployment_id=deployment_id)
+
+
+@web_bp.get("/deployments/<int:deployment_id>/success")
+@login_required
+def deployment_success_page(deployment_id: int):
+    return render_template("deployments/success.html", deployment_id=deployment_id)
 
 
 @web_bp.get("/deployments")
@@ -130,6 +149,12 @@ def aws_resources_page():
     return render_template("resources/index.html")
 
 
+@web_bp.get("/aws-accounts")
+@login_required
+def aws_accounts_page():
+    return render_template("aws/accounts.html")
+
+
 @web_bp.get("/costs")
 @login_required
 def cost_estimation_page():
@@ -149,6 +174,12 @@ def notifications_page():
 
 
 # --- Administrator Pages (22-24) ---
+
+@web_bp.get("/admin")
+@admin_required
+def admin_dashboard_page():
+    return render_template("admin/dashboard.html")
+
 
 @web_bp.get("/admin/activity-logs")
 @admin_required

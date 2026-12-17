@@ -1,68 +1,36 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# DeployEase Template: Python Flask (Nginx + Gunicorn + systemd)
-# Required env: APP_SLUG, DEPLOYMENT_ID, REPO_URL, BRANCH_NAME, APP_PORT, ENTRY_POINT
-
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=../../scripts/common.sh
-source "${SCRIPT_DIR}/../../scripts/common.sh"
-
+# DeployEase Template: Python Flask (Gunicorn + systemd + Nginx)
 APP_SLUG="${APP_SLUG:?APP_SLUG is required}"
 DEPLOYMENT_ID="${DEPLOYMENT_ID:?DEPLOYMENT_ID is required}"
-REPO_URL="${REPO_URL:?REPO_URL is required}"
-BRANCH_NAME="${BRANCH_NAME:-main}"
-APP_PORT="${APP_PORT:-5000}"
-ENTRY_POINT="${ENTRY_POINT:-app:app}"
-WORKERS="${GUNICORN_WORKERS:-2}"
+ENTRY_POINT="${ENTRY_POINT:?ENTRY_POINT must be configured explicitly (e.g. app:app)}"
+APP_PORT="${APP_PORT:?APP_PORT must be configured explicitly (e.g. 5000)}"
+GUNICORN_WORKERS="${GUNICORN_WORKERS:-2}"
 
-log_info "Starting Python Flask deployment for ${APP_SLUG} (deployment ${DEPLOYMENT_ID})"
+BOOTSTRAP_DIR="${BOOTSTRAP_DIR:-/opt/deployease/runtime/bootstrap}"
+bash "${BOOTSTRAP_DIR}/ubuntu_24_setup.sh"
+bash "${BOOTSTRAP_DIR}/install_python.sh"
+bash "${BOOTSTRAP_DIR}/install_nginx.sh"
+bash "${BOOTSTRAP_DIR}/configure_application.sh"
 
-ensure_apt_packages python3 python3-pip python3-venv nginx git curl
-
-RELEASE_DIR="$(prepare_release_dirs "${APP_SLUG}" "${DEPLOYMENT_ID}")"
-clone_branch_to_release "${REPO_URL}" "${BRANCH_NAME}" "${RELEASE_DIR}" "${GITHUB_AUTH_HEADER:-}"
-
+RELEASE_DIR="/opt/deployease/apps/${APP_SLUG}/releases/${DEPLOYMENT_ID}"
 VENV_DIR="${RELEASE_DIR}/.venv"
+
 if [[ ! -d "${VENV_DIR}" ]]; then
-  python3 -m venv "${VENV_DIR}"
+  sudo -u deployease python3 -m venv "${VENV_DIR}"
 fi
-"${VENV_DIR}/bin/pip" install --upgrade pip -q
+sudo -u deployease "${VENV_DIR}/bin/pip" install --upgrade pip -q
 if [[ -f "${RELEASE_DIR}/requirements.txt" ]]; then
-  "${VENV_DIR}/bin/pip" install -r "${RELEASE_DIR}/requirements.txt" -q
+  sudo -u deployease "${VENV_DIR}/bin/pip" install -r "${RELEASE_DIR}/requirements.txt" -q
 fi
-"${VENV_DIR}/bin/pip" install gunicorn -q
+sudo -u deployease "${VENV_DIR}/bin/pip" install gunicorn -q
 
-activate_release_symlink "${APP_SLUG}" "${DEPLOYMENT_ID}"
+APP_SLUG="${APP_SLUG}" \
+EXEC_START="/opt/deployease/apps/${APP_SLUG}/current/.venv/bin/gunicorn --workers ${GUNICORN_WORKERS} --bind 127.0.0.1:${APP_PORT} ${ENTRY_POINT}" \
+bash "${BOOTSTRAP_DIR}/configure_systemd.sh"
 
-CURRENT_DIR="/opt/deployease/apps/${APP_SLUG}/current"
-ENV_FILE="/opt/deployease/apps/${APP_SLUG}/shared/.env"
-touch "${ENV_FILE}"
-chmod 600 "${ENV_FILE}"
-
-SERVICE_NAME="deployease-${APP_SLUG}"
-cat > "/etc/systemd/system/${SERVICE_NAME}.service" <<EOF
-[Unit]
-Description=DeployEase Flask Service (${APP_SLUG})
-After=network.target
-
-[Service]
-Type=simple
-WorkingDirectory=${CURRENT_DIR}
-EnvironmentFile=${ENV_FILE}
-ExecStart=${CURRENT_DIR}/.venv/bin/gunicorn --workers ${WORKERS} --bind 127.0.0.1:${APP_PORT} ${ENTRY_POINT}
-Restart=always
-RestartSec=3
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
-systemctl daemon-reload
-systemctl enable "${SERVICE_NAME}"
-systemctl restart "${SERVICE_NAME}"
-
-NGINX_CONF="/etc/nginx/sites-available/${SERVICE_NAME}"
+NGINX_CONF="/etc/nginx/sites-available/deployease-${APP_SLUG}"
 cat > "${NGINX_CONF}" <<EOF
 server {
     listen 80;
@@ -77,12 +45,9 @@ server {
     }
 }
 EOF
-
-rm -f /etc/nginx/sites-enabled/default
-ln -sfn "${NGINX_CONF}" "/etc/nginx/sites-enabled/${SERVICE_NAME}"
+ln -sfn "${NGINX_CONF}" "/etc/nginx/sites-enabled/deployease-${APP_SLUG}"
 nginx -t
-systemctl enable nginx
 systemctl restart nginx
 
-verify_local_http "http://127.0.0.1/" 12 2
-log_success "Flask deployment complete for ${APP_SLUG}"
+CHECK_URL="http://127.0.0.1/" bash "${BOOTSTRAP_DIR}/health_check.sh"
+echo "[SUCCESS] Python Flask deployment complete for ${APP_SLUG}"

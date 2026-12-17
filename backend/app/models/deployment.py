@@ -27,19 +27,30 @@ class Deployment(db.Model):
     instance_type = db.Column(db.String(32), nullable=False)
     storage_gb = db.Column(db.Integer, nullable=False, default=20)
     ami_id = db.Column(db.String(64), nullable=True)
-    repository_branch = db.Column(db.String(120), nullable=False)
+    aws_account_record_id = db.Column(
+        db.Integer, db.ForeignKey("aws_accounts.id"), nullable=True
+    )
+    repository_branch = db.Column(db.String(120), nullable=True, default="main")
     commit_id = db.Column(db.String(64), nullable=True)
     commit_message = db.Column(db.String(500), nullable=True)
+    progress_pct = db.Column(db.Integer, nullable=False, default=0)
     deployment_status = db.Column(
         db.Enum(
             "PENDING",
             "VALIDATING",
+            "AUTHORIZING",
+            "UPLOADING",
             "PROVISIONING",
+            "INITIALIZING",
             "INSTALLING",
+            "TRANSFERRING",
+            "CONFIGURING",
+            "STARTING",
             "DEPLOYING",
             "HEALTH_CHECKING",
             "RUNNING",
             "FAILED",
+            "CANCELLED",
             "ROLLING_BACK",
             "ROLLED_BACK",
             name="deployment_status_enum",

@@ -1,40 +1,94 @@
 {% extends "layouts/base.html" %}
 {% block title %}Application Monitoring{% endblock %}
-{% block page_heading %}Application Health Monitoring{% endblock %}
+{% block page_heading %}Application Health &amp; CloudWatch Monitoring{% endblock %}
 
 {% block content %}
-<div class="de-card mb-3 d-flex justify-content-between align-items-center">
-  <div class="d-flex align-items-center gap-2">
-    <label class="form-label mb-0 small">Application:</label>
+<div class="de-card mb-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+  <div class="d-flex flex-wrap align-items-center gap-2">
+    <label class="form-label mb-0 small fw-semibold">Application:</label>
     <select id="appSel" class="form-select form-select-sm" style="width:240px"></select>
+    <label class="form-label mb-0 small fw-semibold ms-2">Refresh:</label>
+    <select id="intervalSel" class="form-select form-select-sm" style="width:130px">
+      <option value="30000" selected>Every 30s</option>
+      <option value="60000">Every 60s</option>
+      <option value="0">Manual</option>
+    </select>
   </div>
   <button id="probeBtn" class="btn btn-sm btn-primary"><i class="bi bi-activity"></i> Run HTTP Probe Now</button>
 </div>
+
+<div class="row g-3 mb-3">
+  <div class="col-md-7">
+    <div class="de-card h-100">
+      <h2 class="h6 fw-bold mb-2">Endpoint &amp; Service Health</h2>
+      <div id="healthSummary" class="small">Select an application to inspect health status.</div>
+    </div>
+  </div>
+  <div class="col-md-5">
+    <div class="de-card h-100">
+      <h2 class="h6 fw-bold mb-2">CloudWatch EC2 Metrics (Last 30m)</h2>
+      <div id="cwMetrics" class="small text-muted">Loading infrastructure metrics...</div>
+    </div>
+  </div>
+</div>
+
 <div class="de-card">
-  <div id="healthSummary" class="mb-3"></div>
-  <table class="table table-sm mb-0">
-    <thead><tr><th>Checked At</th><th>Status</th><th>HTTP Code</th><th>Latency</th><th>Detail</th></tr></thead>
-    <tbody id="healthBody"></tbody>
-  </table>
+  <h2 class="h6 fw-bold mb-2">Health Check History</h2>
+  <div class="table-responsive">
+    <table class="table table-sm mb-0">
+      <thead><tr><th>Checked At</th><th>Status</th><th>HTTP Code</th><th>Latency</th><th>Detail</th></tr></thead>
+      <tbody id="healthBody"></tbody>
+    </table>
+  </div>
 </div>
 {% endblock %}
 
 {% block scripts %}
 <script>
+let monitorTimer = null;
+
 async function loadHealth() {
   const appId = document.getElementById("appSel").value;
   if (!appId) return;
-  const res = await DeployEase.api(`/api/v1/applications/${appId}/health`);
-  const d = res.data;
-  document.getElementById("healthSummary").innerHTML = `
-    <strong>${DeployEase.escapeHtml(d.application_name)}</strong> ·
-    ${DeployEase.statusBadge(d.health_status)} ·
-    HTTP: ${d.response_status || "—"} ·
-    Latency: ${d.response_time_ms ? d.response_time_ms + " ms" : "—"} ·
-    Last Checked: ${DeployEase.formatDate(d.last_checked_at)}`;
-  document.getElementById("healthBody").innerHTML = d.history.length
-    ? d.history.map(h => `<tr><td class="small">${DeployEase.formatDate(h.checked_at)}</td><td>${DeployEase.statusBadge(h.health_status)}</td><td>${h.response_status || "—"}</td><td>${h.response_time_ms ? h.response_time_ms + " ms" : "—"}</td><td class="small text-muted">${DeployEase.escapeHtml(h.error_detail || "OK")}</td></tr>`).join("")
-    : `<tr><td colspan="5" class="text-center text-muted py-3">No health checks recorded yet.</td></tr>`;
+  try {
+    const res = await DeployEase.api(`/api/v1/applications/${appId}/health`);
+    const d = res.data;
+    document.getElementById("healthSummary").innerHTML = `
+      <div class="mb-1"><strong>${DeployEase.escapeHtml(d.application_name)}</strong> · Endpoint: ${DeployEase.statusBadge(d.health_status)}</div>
+      <div class="text-muted">
+        Service State: <strong>${DeployEase.escapeHtml(d.app_service_status || "Unknown")}</strong> ·
+        EC2 Instance: <strong>${DeployEase.escapeHtml(d.instance_id || "None")}</strong> (${DeployEase.escapeHtml(d.instance_status || "none")})<br>
+        HTTP Code: <strong>${d.response_status || "—"}</strong> ·
+        Latency: <strong>${d.response_time_ms ? d.response_time_ms + " ms" : "—"}</strong> ·
+        Last Checked: ${DeployEase.formatDate(d.last_checked_at)}
+      </div>`;
+
+    const cw = d.cloudwatch || {};
+    if (cw.available && cw.metrics) {
+      const cpu = cw.metrics.CPUUtilization || {};
+      const net = cw.metrics.NetworkIn || {};
+      const chk = cw.metrics.StatusCheckFailed || {};
+      document.getElementById("cwMetrics").innerHTML = `
+        <div>Instance: <strong>${DeployEase.escapeHtml(cw.instance_id)}</strong> (${DeployEase.escapeHtml(cw.region)})</div>
+        <div>CPU Utilization: <strong>${cpu.latest !== null && cpu.latest !== undefined ? cpu.latest + "%" : "No datapoints"}</strong></div>
+        <div>Network In: <strong>${net.latest !== null && net.latest !== undefined ? net.latest + " Bytes" : "No datapoints"}</strong></div>
+        <div>Status Check Failed: <strong>${chk.latest !== null && chk.latest !== undefined ? chk.latest : "No datapoints"}</strong></div>`;
+    } else {
+      document.getElementById("cwMetrics").innerHTML = `<span class="text-muted">${DeployEase.escapeHtml(cw.reason || "CloudWatch metrics unavailable.")}</span>`;
+    }
+
+    document.getElementById("healthBody").innerHTML = d.history.length
+      ? d.history.map(h => `<tr><td class="small">${DeployEase.formatDate(h.checked_at)}</td><td>${DeployEase.statusBadge(h.health_status)}</td><td>${h.response_status || "—"}</td><td>${h.response_time_ms ? h.response_time_ms + " ms" : "—"}</td><td class="small text-muted">${DeployEase.escapeHtml(h.error_detail || "OK")}</td></tr>`).join("")
+      : `<tr><td colspan="5" class="text-center text-muted py-3">No health checks recorded yet.</td></tr>`;
+  } catch (err) {
+    DeployEase.toast(err.message, "error");
+  }
+}
+
+function resetTimer() {
+  if (monitorTimer) { clearInterval(monitorTimer); monitorTimer = null; }
+  const ms = Number(document.getElementById("intervalSel").value || 0);
+  if (ms > 0) monitorTimer = setInterval(loadHealth, ms);
 }
 
 document.addEventListener("DOMContentLoaded", async () => {
@@ -43,7 +97,9 @@ document.addEventListener("DOMContentLoaded", async () => {
     const sel = document.getElementById("appSel");
     sel.innerHTML = res.data.applications.map(a => `<option value="${a.id}">${DeployEase.escapeHtml(a.app_name)}</option>`).join("");
     sel.addEventListener("change", loadHealth);
+    document.getElementById("intervalSel").addEventListener("change", resetTimer);
     loadHealth();
+    resetTimer();
   } catch (err) { DeployEase.toast(err.message, "error"); }
 });
 

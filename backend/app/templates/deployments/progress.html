@@ -1,33 +1,50 @@
 {% extends "layouts/base.html" %}
 {% block title %}Deployment Progress{% endblock %}
-{% block page_heading %}Deployment Progress &amp; Logs{% endblock %}
+{% block page_heading %}Live Deployment Progress{% endblock %}
 
 {% block content %}
 <div id="depHeader" class="de-card mb-3"><div class="de-skeleton"></div></div>
 
-<div class="de-card mb-3">
-  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-    <div class="d-flex gap-2">
-      <select id="logLevelFilter" class="form-select form-select-sm" style="width:140px">
-        <option value="">All Levels</option>
-        <option value="INFO">INFO</option>
-        <option value="WARNING">WARNING</option>
-        <option value="ERROR">ERROR</option>
-        <option value="SUCCESS">SUCCESS</option>
-      </select>
-      <input id="logSearch" type="text" class="form-control form-control-sm" placeholder="Filter log output...">
-      <button id="refreshLogsBtn" class="btn btn-sm btn-outline-primary">Refresh</button>
-    </div>
-    <div class="d-flex gap-2">
-      <a href="/api/v1/deployments/{{ deployment_id }}/logs/download" class="btn btn-sm btn-outline-secondary"><i class="bi bi-download"></i> Download Logs</a>
-      <button id="cancelDepBtn" class="btn btn-sm btn-outline-danger d-none">Cancel</button>
+<div class="row g-3 mb-3">
+  <div class="col-lg-5">
+    <div class="de-card h-100">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <h2 class="h6 fw-bold mb-0">Deployment Pipeline Stages</h2>
+        <span id="etaLabel" class="small text-muted"></span>
+      </div>
+      <div class="progress mb-3" style="height: 20px;" role="progressbar" aria-label="Deployment progress">
+        <div id="progressBar" class="progress-bar progress-bar-striped progress-bar-animated fw-semibold" style="width: 0%;">0%</div>
+      </div>
+      <ul id="checklistList" class="list-group list-group-flush small"></ul>
     </div>
   </div>
-  <div id="logViewer" class="de-log-viewer">Loading deployment logs...</div>
+  <div class="col-lg-7">
+    <div class="de-card h-100">
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <div class="d-flex gap-2">
+          <select id="logLevelFilter" class="form-select form-select-sm" style="width:140px">
+            <option value="">All Levels</option>
+            <option value="INFO">INFO</option>
+            <option value="WARNING">WARNING</option>
+            <option value="ERROR">ERROR</option>
+            <option value="SUCCESS">SUCCESS</option>
+          </select>
+          <input id="logSearch" type="text" class="form-control form-control-sm" placeholder="Filter log output...">
+          <button id="refreshLogsBtn" class="btn btn-sm btn-outline-primary">Refresh</button>
+        </div>
+        <div class="d-flex gap-2">
+          <a href="/api/v1/deployments/{{ deployment_id }}/logs/download" class="btn btn-sm btn-outline-secondary"><i class="bi bi-download"></i> Download Logs</a>
+          <a id="successPageBtn" href="/deployments/{{ deployment_id }}/success" class="btn btn-sm btn-success d-none"><i class="bi bi-check-circle"></i> View Live App Summary</a>
+          <button id="cancelDepBtn" class="btn btn-sm btn-outline-danger d-none">Cancel</button>
+        </div>
+      </div>
+      <div id="logViewer" class="de-log-viewer" style="max-height:380px;overflow-y:auto;">Loading deployment logs...</div>
+    </div>
+  </div>
 </div>
 
 <div class="de-card">
-  <h2 class="h6 fw-bold mb-2">Deployment Timeline</h2>
+  <h2 class="h6 fw-bold mb-2">Deployment Event Timeline</h2>
   <ul id="timelineList" class="list-group list-group-flush small"></ul>
 </div>
 {% endblock %}
@@ -41,25 +58,61 @@ async function refreshProgress() {
   try {
     const depRes = await DeployEase.api(`/api/v1/deployments/${DEP_ID}`);
     const d = depRes.data.deployment;
+    const ec2 = d.ec2_instance || {};
+    const pct = Number(d.progress_pct || 0);
+    const bar = document.getElementById("progressBar");
+    bar.style.width = `${pct}%`;
+    bar.textContent = `${pct}%`;
+    bar.className = `progress-bar fw-semibold ${
+      d.deployment_status === "FAILED" ? "bg-danger" :
+      d.deployment_status === "RUNNING" ? "bg-success" :
+      "progress-bar-striped progress-bar-animated bg-primary"
+    }`;
+
+    document.getElementById("etaLabel").textContent =
+      d.estimated_remaining_seconds !== null && d.estimated_remaining_seconds !== undefined
+        ? `Est. remaining: ~${d.estimated_remaining_seconds}s`
+        : (d.deployment_duration !== null ? `Completed in ${d.deployment_duration}s` : "");
+
     document.getElementById("depHeader").innerHTML = `
       <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
         <div>
           <h2 class="h5 fw-bold mb-1">Deployment #${d.id} — ${DeployEase.escapeHtml(d.application_name)}</h2>
           <div class="small text-muted">
-            Branch: <strong>${DeployEase.escapeHtml(d.branch)}</strong> ·
-            Instance: <strong>${DeployEase.escapeHtml(d.instance_id || "Pending")}</strong> (${DeployEase.escapeHtml(d.instance_type)} / ${DeployEase.escapeHtml(d.region)}) ·
-            ${d.application_url ? `<a href="${DeployEase.escapeHtml(d.application_url)}" target="_blank">${DeployEase.escapeHtml(d.application_url)}</a>` : "URL pending"}
+            Stack: <strong>${DeployEase.escapeHtml(d.application_type || "custom")}</strong> ·
+            Instance: <strong>${DeployEase.escapeHtml(d.instance_id || "Pending")}</strong>
+            (${DeployEase.escapeHtml(d.instance_type)} · ${DeployEase.escapeHtml(d.region)}) ·
+            EC2 State: <strong>${DeployEase.escapeHtml(ec2.state || "pending")}</strong> ·
+            SSM: <strong>${DeployEase.escapeHtml(ec2.ssm_status || "Pending")}</strong> ·
+            ${d.application_url && d.deployment_status === "RUNNING"
+              ? `<a href="${DeployEase.escapeHtml(d.application_url)}" target="_blank" rel="noopener">${DeployEase.escapeHtml(d.application_url)}</a>`
+              : "Live URL verified after health check"}
           </div>
-          ${d.error_summary ? `<div class="text-danger small mt-1">${DeployEase.escapeHtml(d.error_summary)}</div>` : ""}
+          ${d.error_summary ? `<div class="alert alert-danger py-1 px-2 small mt-2 mb-0">${DeployEase.escapeHtml(d.error_summary)}</div>` : ""}
         </div>
         <div class="text-end">
           ${DeployEase.statusBadge(d.deployment_status)}
-          <div class="small text-muted mt-1">Duration: ${d.deployment_duration !== null ? d.deployment_duration + "s" : "In progress"}</div>
+          <div class="small text-muted mt-1">Progress: ${pct}% · Duration: ${d.deployment_duration !== null ? d.deployment_duration + "s" : "In progress"}</div>
         </div>
       </div>`;
 
-    document.getElementById("cancelDepBtn").classList.toggle("d-none", !["PENDING", "VALIDATING"].includes(d.deployment_status));
-    document.getElementById("timelineList").innerHTML = d.events.map(e => `
+    document.getElementById("cancelDepBtn").classList.toggle(
+      "d-none",
+      !["PENDING", "VALIDATING", "AUTHORIZING", "UPLOADING"].includes(d.deployment_status)
+    );
+    document.getElementById("successPageBtn").classList.toggle(
+      "d-none",
+      d.deployment_status !== "RUNNING"
+    );
+
+    const checklist = d.stage_checklist || [];
+    document.getElementById("checklistList").innerHTML = checklist.map(item => `
+      <li class="list-group-item bg-transparent d-flex justify-content-between align-items-center px-0">
+        <span>${DeployEase.escapeHtml(item.label)}</span>
+        ${DeployEase.statusBadge(item.status)}
+      </li>`).join("");
+
+    document.getElementById("timelineList").innerHTML = (d.events || []).map(e => `
       <li class="list-group-item bg-transparent d-flex justify-content-between">
         <span>${DeployEase.statusBadge(e.to_status)} ${DeployEase.escapeHtml(e.message)}</span>
         <span class="text-muted">${DeployEase.formatDate(e.created_at)}</span>
@@ -76,7 +129,7 @@ async function refreshProgress() {
       ? logsRes.data.logs.map(l => `<div>[${DeployEase.escapeHtml(l.created_at)}] [${DeployEase.escapeHtml(l.log_level)}] [${DeployEase.escapeHtml(l.stage)}] ${DeployEase.escapeHtml(l.log_content)}</div>`).join("")
       : "No log entries yet.";
 
-    if (["RUNNING", "FAILED", "ROLLED_BACK"].includes(d.deployment_status) && pollTimer) {
+    if (["RUNNING", "FAILED", "CANCELLED", "ROLLED_BACK"].includes(d.deployment_status) && pollTimer) {
       clearInterval(pollTimer);
       pollTimer = null;
     }
@@ -91,6 +144,7 @@ async function refreshProgress() {
 }
 
 document.getElementById("refreshLogsBtn").addEventListener("click", refreshProgress);
+document.getElementById("logLevelFilter").addEventListener("change", refreshProgress);
 document.getElementById("cancelDepBtn").addEventListener("click", async () => {
   try {
     await DeployEase.api(`/api/v1/deployments/${DEP_ID}/cancel`, { method: "POST" });
@@ -103,7 +157,7 @@ document.getElementById("cancelDepBtn").addEventListener("click", async () => {
 
 document.addEventListener("DOMContentLoaded", () => {
   refreshProgress();
-  pollTimer = setInterval(refreshProgress, 5000);
+  pollTimer = setInterval(refreshProgress, 4000);
 });
 </script>
 {% endblock %}

@@ -1,13 +1,22 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Stage 17: Configure systemd services for DeployEase Web (Gunicorn) and Worker
+# Stage 17: Configure systemd services, least-privilege service user, and logrotate
 APP_DIR="/opt/deployease/platform/backend"
 VENV_DIR="/opt/deployease/venv"
 ENV_FILE="/etc/deployease/deployease.env"
 
-mkdir -p /etc/deployease /var/log/deployease
+if ! id -u deployease >/dev/null 2>&1; then
+  useradd --system --create-home --shell /bin/bash deployease
+fi
+
+mkdir -p /etc/deployease /var/log/deployease /opt/deployease
+chown -R deployease:deployease /opt/deployease /var/log/deployease
 chmod 750 /etc/deployease
+if [[ -f "${ENV_FILE}" ]]; then
+  chown root:deployease "${ENV_FILE}"
+  chmod 640 "${ENV_FILE}"
+fi
 
 cat > /etc/systemd/system/deployease-web.service <<EOF
 [Unit]
@@ -16,9 +25,11 @@ After=network.target mysql.service
 
 [Service]
 Type=simple
+User=deployease
+Group=deployease
 WorkingDirectory=${APP_DIR}
 EnvironmentFile=${ENV_FILE}
-ExecStart=${VENV_DIR}/bin/gunicorn --workers 3 --bind 127.0.0.1:8000 --timeout 60 wsgi:app
+ExecStart=${VENV_DIR}/bin/gunicorn --workers 3 --bind 127.0.0.1:8000 --timeout 120 wsgi:app
 Restart=always
 RestartSec=3
 
@@ -33,6 +44,8 @@ After=network.target mysql.service
 
 [Service]
 Type=simple
+User=deployease
+Group=deployease
 WorkingDirectory=${APP_DIR}
 EnvironmentFile=${ENV_FILE}
 ExecStart=${VENV_DIR}/bin/python worker.py
@@ -56,4 +69,4 @@ EOF
 
 systemctl daemon-reload
 systemctl enable deployease-web deployease-worker
-echo "Systemd services and logrotate configured."
+echo "Systemd services (deployease-web, deployease-worker) and logrotate configured."

@@ -45,6 +45,18 @@ class BaseConfig:
     CONTROL_PLANE_INSTANCE_ID: str = os.environ.get("CONTROL_PLANE_INSTANCE_ID", "")
     ALLOWED_SSH_CIDR: str = os.environ.get("ALLOWED_SSH_CIDR", "")
 
+    # S3 Artifact Storage & Upload Limits (Section 7)
+    ARTIFACT_S3_BUCKET: str = os.environ.get("ARTIFACT_S3_BUCKET", "")
+    MAX_UPLOAD_MB: int = int(os.environ.get("MAX_UPLOAD_MB", "50"))
+    MAX_CONTENT_LENGTH: int = int(os.environ.get("MAX_UPLOAD_MB", "50")) * 1024 * 1024
+    ALLOWED_ARCHIVE_EXTENSIONS: tuple[str, ...] = (".zip",)
+    PRESIGNED_URL_EXPIRY_SECONDS: int = int(os.environ.get("PRESIGNED_URL_EXPIRY_SECONDS", "900"))
+    ARTIFACT_RETENTION_DAYS: int = int(os.environ.get("ARTIFACT_RETENTION_DAYS", "30"))
+
+    # Account Limits & Cost Guardrails (Section 16)
+    MAX_ACTIVE_INSTANCES_PER_USER: int = int(os.environ.get("MAX_ACTIVE_INSTANCES_PER_USER", "10"))
+    MAX_MONTHLY_SPEND_LIMIT_USD: float = float(os.environ.get("MAX_MONTHLY_SPEND_LIMIT_USD", "250.0"))
+
     # Worker & Monitoring Defaults
     HEALTH_CHECK_DEFAULT_INTERVAL: int = int(os.environ.get("HEALTH_CHECK_DEFAULT_INTERVAL", "60"))
     WORKER_POLL_INTERVAL: int = int(os.environ.get("WORKER_POLL_INTERVAL", "3"))

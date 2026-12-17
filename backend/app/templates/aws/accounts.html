@@ -1,0 +1,115 @@
+{% extends "layouts/base.html" %}
+{% block title %}AWS Accounts &amp; IAM{% endblock %}
+{% block page_heading %}AWS Account &amp; IAM Authorization{% endblock %}
+
+{% block content %}
+<div class="row g-3">
+  <div class="col-lg-5">
+    <div class="de-card">
+      <h2 class="h6 fw-bold mb-3">Connect AWS Account</h2>
+      <p class="small text-muted">Connect via IAM Instance Profile or least-privilege Cross-Account AssumeRole with External ID. Root keys and console passwords are never requested.</p>
+      <form id="awsAcctForm">
+        <div class="mb-2"><label class="form-label small" for="acctName">Connection Name *</label><input id="acctName" class="form-control form-control-sm" required placeholder="Production AWS"></div>
+        <div class="row g-2 mb-2">
+          <div class="col-6"><label class="form-label small" for="awsAcctId">12-Digit Account ID *</label><input id="awsAcctId" class="form-control form-control-sm" required pattern="\d{12}" placeholder="123456789012"></div>
+          <div class="col-6"><label class="form-label small" for="acctRegion">Default Region</label>
+            <select id="acctRegion" class="form-select form-select-sm"><option value="us-east-1">us-east-1</option><option value="ap-south-1">ap-south-1</option><option value="ap-south-2">ap-south-2</option><option value="ap-southeast-1">ap-southeast-1</option><option value="us-west-2">us-west-2</option></select>
+          </div>
+        </div>
+        <div class="mb-2"><label class="form-label small" for="connType">Authorization Mode</label>
+          <select id="connType" class="form-select form-select-sm"><option value="cross_account_role">Cross-Account IAM AssumeRole</option><option value="instance_profile">Control-Plane IAM Instance Profile</option></select>
+        </div>
+        <div id="roleArnGroup" class="mb-2">
+          <label class="form-label small" for="roleArn">IAM Role ARN *</label>
+          <input id="roleArn" class="form-control form-control-sm" placeholder="arn:aws:iam::123456789012:role/DeployEaseCrossAccountRole">
+        </div>
+        <div class="row g-2 mb-3">
+          <div class="col-6"><label class="form-label small" for="maxInst">Max Active Instances</label><input id="maxInst" type="number" class="form-control form-control-sm" value="10" min="1"></div>
+          <div class="col-6"><label class="form-label small" for="spendLimit">Spend Limit (USD/mo)</label><input id="spendLimit" type="number" class="form-control form-control-sm" value="250"></div>
+        </div>
+        <button type="submit" class="btn btn-sm btn-primary w-100">Save AWS Connection</button>
+      </form>
+    </div>
+  </div>
+  <div class="col-lg-7">
+    <div class="de-card h-100">
+      <h2 class="h6 fw-bold mb-3">Connected AWS Accounts</h2>
+      <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0">
+          <thead><tr><th>Name</th><th>Account ID</th><th>Mode / External ID</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody id="acctTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function syncModeFields() {
+  const isRole = document.getElementById("connType").value === "cross_account_role";
+  document.getElementById("roleArnGroup").classList.toggle("d-none", !isRole);
+  document.getElementById("roleArn").required = isRole;
+}
+
+async function loadAccounts() {
+  try {
+    const res = await DeployEase.api("/api/v1/aws-accounts");
+    const tbody = document.getElementById("acctTableBody");
+    tbody.innerHTML = res.data.accounts.length ? res.data.accounts.map(a => `
+      <tr>
+        <td class="fw-semibold">${DeployEase.escapeHtml(a.account_name)}<div class="small text-muted">${DeployEase.escapeHtml(a.default_region)}</div></td>
+        <td><code>${DeployEase.escapeHtml(a.aws_account_id)}</code></td>
+        <td class="small">
+          ${DeployEase.escapeHtml(a.connection_type)}
+          ${a.role_connection ? `<div>ExtID: <code>${DeployEase.escapeHtml(a.role_connection.external_id)}</code></div>` : ""}
+        </td>
+        <td>${DeployEase.statusBadge(a.status)}</td>
+        <td class="d-flex gap-1">
+          <button class="btn btn-sm btn-outline-primary verify-acct" data-id="${a.id}">Verify STS</button>
+          <button class="btn btn-sm btn-outline-danger del-acct" data-id="${a.id}"><i class="bi bi-trash"></i></button>
+        </td>
+      </tr>`).join("") : `<tr><td colspan="5" class="text-center text-muted py-4">No AWS accounts connected yet.</td></tr>`;
+
+    document.querySelectorAll(".verify-acct").forEach(b => b.addEventListener("click", async () => {
+      try {
+        await DeployEase.api(`/api/v1/aws-accounts/${b.dataset.id}/verify`, { method: "POST" });
+        DeployEase.toast("AWS IAM connection verified via STS!", "success");
+        loadAccounts();
+      } catch (err) { DeployEase.toast(err.message, "error"); }
+    }));
+    document.querySelectorAll(".del-acct").forEach(b => b.addEventListener("click", async () => {
+      try {
+        await DeployEase.api(`/api/v1/aws-accounts/${b.dataset.id}`, { method: "DELETE" });
+        DeployEase.toast("Connection removed.", "info");
+        loadAccounts();
+      } catch (err) { DeployEase.toast(err.message, "error"); }
+    }));
+  } catch (err) { DeployEase.toast(err.message, "error"); }
+}
+
+document.getElementById("awsAcctForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    await DeployEase.api("/api/v1/aws-accounts", {
+      method: "POST",
+      body: {
+        account_name: document.getElementById("acctName").value,
+        aws_account_id: document.getElementById("awsAcctId").value,
+        connection_type: document.getElementById("connType").value,
+        default_region: document.getElementById("acctRegion").value,
+        role_arn: document.getElementById("roleArn").value || null,
+        max_instances: Number(document.getElementById("maxInst").value || 10),
+        monthly_spending_limit_usd: Number(document.getElementById("spendLimit").value || 250)
+      }
+    });
+    DeployEase.toast("AWS account saved. Use the generated External ID in your IAM trust policy, then click Verify STS.", "success");
+    loadAccounts();
+  } catch (err) { DeployEase.toast(err.message, "error"); }
+});
+
+document.getElementById("connType").addEventListener("change", syncModeFields);
+document.addEventListener("DOMContentLoaded", () => { syncModeFields(); loadAccounts(); });
+</script>
+{% endblock %}

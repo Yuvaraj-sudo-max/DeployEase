@@ -48,9 +48,16 @@ apps_api_bp = Blueprint("apps_api", __name__, url_prefix="/api/v1/applications")
 
 
 def _serialize_app(app: Application) -> dict:
+    from ..models import Ec2Instance
+
     active_dep = (
         db.session.get(Deployment, app.active_deployment_id)
         if app.active_deployment_id
+        else None
+    )
+    ec2_rec = (
+        Ec2Instance.query.filter_by(deployment_id=active_dep.id).first()
+        if active_dep
         else None
     )
     latest_health = (
@@ -61,12 +68,15 @@ def _serialize_app(app: Application) -> dict:
     return {
         "id": app.id,
         "app_name": app.app_name,
+        "app_version": app.app_version,
         "description": app.description,
+        "source_type": app.source_type,
         "repository_url": app.repository_url,
         "branch_name": app.branch_name,
         "deployment_type": app.deployment_type,
         "template_id": app.template_id,
         "template_name": app.template.template_name if app.template else None,
+        "web_server": app.web_server,
         "environment_type": app.environment_type,
         "application_port": app.application_port,
         "entry_point": app.entry_point,
@@ -74,9 +84,12 @@ def _serialize_app(app: Application) -> dict:
         "health_check_interval_sec": app.health_check_interval_sec,
         "monthly_budget_usd": float(app.monthly_budget_usd) if app.monthly_budget_usd is not None else None,
         "current_status": app.current_status,
+        "app_service_status": app.current_status,
         "active_deployment_id": app.active_deployment_id,
         "instance_id": active_dep.instance_id if active_dep else None,
-        "public_ip": active_dep.public_ip if active_dep else None,
+        "ec2_state": ec2_rec.state if ec2_rec else ("running" if active_dep and active_dep.instance_id and app.current_status == "Running" else "none"),
+        "public_ip": ec2_rec.public_ip if ec2_rec and ec2_rec.public_ip else (active_dep.public_ip if active_dep else None),
+        "private_ip": ec2_rec.private_ip if ec2_rec else None,
         "application_url": active_dep.application_url if active_dep else None,
         "region": active_dep.region if active_dep else None,
         "instance_type": active_dep.instance_type if active_dep else None,
@@ -144,13 +157,23 @@ def create_application():
             422,
         )
 
+    if payload.source_type == "github" and not (payload.repository_url or "").strip():
+        return api_error(
+            "VALIDATION_ERROR",
+            "repository_url is required when source_type is 'github'.",
+            422,
+        )
+
     app_obj = Application(
         app_name=payload.app_name,
+        app_version=payload.app_version,
         description=payload.description,
-        repository_url=payload.repository_url.strip(),
+        source_type=payload.source_type,
+        repository_url=(payload.repository_url or "").strip() or None,
         branch_name=payload.branch_name,
         deployment_type=payload.deployment_type,
         template_id=template.id,
+        web_server=payload.web_server,
         environment_type=payload.environment_type,
         application_port=payload.application_port or template.default_port,
         entry_point=payload.entry_point,
@@ -362,7 +385,10 @@ def list_rollbacks(app_id: int, application: Application):
 @apps_api_bp.get("/<int:app_id>/health")
 @app_access_required("view")
 def get_application_health(app_id: int, application: Application):
-    """Retrieve health monitoring status and recent history (SRS Module 13)."""
+    """Retrieve health monitoring status, EC2 CloudWatch metrics, and recent history."""
+    from ..models import Ec2Instance
+    from ..services.monitoring_service import get_ec2_cloudwatch_metrics
+
     probes = (
         HealthMonitoring.query.filter_by(application_id=application.id)
         .order_by(HealthMonitoring.checked_at.desc())
@@ -370,13 +396,30 @@ def get_application_health(app_id: int, application: Application):
         .all()
     )
     latest = probes[0] if probes else None
+    active_dep = (
+        db.session.get(Deployment, application.active_deployment_id)
+        if application.active_deployment_id
+        else None
+    )
+    ec2_rec = (
+        Ec2Instance.query.filter_by(deployment_id=active_dep.id).first()
+        if active_dep
+        else None
+    )
+    cw_metrics = get_ec2_cloudwatch_metrics(application, active_dep)
+
     return api_success(
         {
             "application_name": application.app_name,
+            "app_service_status": application.current_status,
+            "instance_status": ec2_rec.state if ec2_rec else ("running" if active_dep and active_dep.instance_id else "none"),
+            "instance_id": active_dep.instance_id if active_dep else None,
             "health_status": latest.health_status if latest else "Unknown",
             "last_checked_at": latest.checked_at.isoformat() if latest else None,
             "response_status": latest.response_status if latest else None,
             "response_time_ms": latest.response_time if latest else None,
+            "interval_seconds": application.health_check_interval_sec,
+            "cloudwatch": cw_metrics,
             "history": [
                 {
                     "id": p.id,
@@ -446,16 +489,29 @@ def control_application_service(app_id: int, action: str, application: Applicati
 
     app_slug = shlex.quote(application.app_name.lower())
     app_type = application.deployment_type
-    if app_type == "flask":
+    web_srv = application.web_server or ("apache2" if app_type in ("php", "laravel", "wordpress") else "nginx")
+    web_unit = "apache2" if web_srv == "apache" else web_srv
+    if app_type in ("flask", "django"):
         cmd = f"systemctl {action} deployease-{app_slug}"
     elif app_type == "nodejs":
         cmd = f"pm2 {action} deployease-{app_slug}"
     else:
-        cmd = f"systemctl {action} apache2"
+        cmd = f"systemctl {action} {shlex.quote(web_unit)}"
 
+    from ..models import AwsAccount
+    from ..services.aws_iam_service import get_boto3_session_for_account
+    from ..services.aws_ssm_service import AwsSsmError, run_shell_commands
+    from ..services.remote_exec_service import execute_remote_commands as _orig_exec
+
+    acct_id = dep.aws_account_record_id or application.aws_account_record_id
     try:
-        res = execute_remote_commands(dep.instance_id, dep.region, ["set -euo pipefail", cmd])
-    except RemoteExecutionError as exc:
+        if acct_id and execute_remote_commands is _orig_exec:
+            aws_acct = db.session.get(AwsAccount, acct_id)
+            session = get_boto3_session_for_account(aws_acct, region=dep.region)
+            res = run_shell_commands(session, dep.instance_id, dep.region, ["set -euo pipefail", cmd])
+        else:
+            res = execute_remote_commands(dep.instance_id, dep.region, ["set -euo pipefail", cmd])
+    except (RemoteExecutionError, AwsSsmError) as exc:
         return api_error("REMOTE_EXEC_FAILED", str(exc), 502)
 
     if res.get("status") != "Success" or res.get("exit_code") != 0:
@@ -518,7 +574,7 @@ def ec2_status(app_id: int, application: Application):
     if not dep or not dep.instance_id:
         return api_error("NO_INSTANCE", "No EC2 instance ID recorded.", 404)
     try:
-        return api_success({"ec2": get_instance_live_status(dep.instance_id, dep.region)})
+        return api_success({"ec2": get_instance_live_status(dep.instance_id, dep.region, application=application)})
     except AWSProvisioningError as exc:
         return api_error(exc.code, exc.message, exc.status_code)
 

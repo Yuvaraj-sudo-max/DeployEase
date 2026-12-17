@@ -10,8 +10,9 @@ from botocore.exceptions import BotoCoreError, ClientError
 from flask import current_app
 
 from ..extensions import db
-from ..models import Application, Deployment, InstanceUptimeLog, ResourceTracking
+from ..models import Application, AwsAccount, Deployment, Ec2Instance, InstanceUptimeLog, ResourceTracking
 from ..models.base import utcnow
+from .aws_iam_service import get_boto3_session_for_account
 
 logger = logging.getLogger(__name__)
 
@@ -303,9 +304,26 @@ def validate_deployease_ownership(resource_id: str, application_id: int) -> Reso
     return record
 
 
-def get_instance_live_status(instance_id: str, region: str) -> dict[str, Any]:
+def _resolve_ec2_client(region: str, application: Application | None = None):
+    """Return an EC2 Boto3 client authorized for the application's AWS account (or default role)."""
+    aws_acct = None
+    if application:
+        acct_id = application.aws_account_record_id
+        if not acct_id and application.active_deployment_id:
+            dep = db.session.get(Deployment, application.active_deployment_id)
+            if dep:
+                acct_id = dep.aws_account_record_id
+        if acct_id:
+            aws_acct = db.session.get(AwsAccount, acct_id)
+    session = get_boto3_session_for_account(aws_acct, region=region)
+    return session.client("ec2", region_name=region)
+
+
+def get_instance_live_status(
+    instance_id: str, region: str, application: Application | None = None
+) -> dict[str, Any]:
     """Retrieve live EC2 instance state and public IP."""
-    ec2 = boto3.client("ec2", region_name=region)
+    ec2 = _resolve_ec2_client(region, application)
     try:
         desc = ec2.describe_instances(InstanceIds=[instance_id])
         reservations = desc.get("Reservations", [])
@@ -328,7 +346,8 @@ def control_ec2_instance(
 ) -> dict[str, Any]:
     """Start, stop, reboot, or terminate an authorized DeployEase EC2 instance."""
     record = validate_deployease_ownership(instance_id, application.id)
-    ec2 = boto3.client("ec2", region_name=region)
+    ec2 = _resolve_ec2_client(region, application)
+    ec2_rec = Ec2Instance.query.filter_by(instance_id=instance_id, application_id=application.id).first()
 
     try:
         if action == "start":
@@ -336,8 +355,12 @@ def control_ec2_instance(
             ec2.get_waiter("instance_running").wait(
                 InstanceIds=[instance_id], WaiterConfig={"Delay": 5, "MaxAttempts": 24}
             )
-            live = get_instance_live_status(instance_id, region)
+            live = get_instance_live_status(instance_id, region, application=application)
             record.resource_status = "running"
+            if ec2_rec:
+                ec2_rec.state = "running"
+                ec2_rec.public_ip = live.get("public_ip")
+                ec2_rec.private_ip = live.get("private_ip")
             # Start new uptime interval if none open
             open_uptime = InstanceUptimeLog.query.filter_by(
                 instance_id=instance_id, stopped_at=None
@@ -358,7 +381,7 @@ def control_ec2_instance(
                     port = application.application_port or 80
                     dep.application_url = (
                         f"http://{live['public_ip']}/"
-                        if port in (80, 443) or application.deployment_type in ("flask", "nodejs", "php", "laravel", "wordpress")
+                        if port in (80, 443) or application.deployment_type in ("flask", "nodejs", "php", "laravel", "wordpress", "django")
                         else f"http://{live['public_ip']}:{port}/"
                     )
             db.session.commit()
@@ -367,6 +390,8 @@ def control_ec2_instance(
         if action == "stop":
             ec2.stop_instances(InstanceIds=[instance_id])
             record.resource_status = "stopped"
+            if ec2_rec:
+                ec2_rec.state = "stopped"
             open_uptime = InstanceUptimeLog.query.filter_by(
                 instance_id=instance_id, stopped_at=None
             ).first()
@@ -377,8 +402,10 @@ def control_ec2_instance(
 
         if action == "reboot":
             ec2.reboot_instances(InstanceIds=[instance_id])
-            live = get_instance_live_status(instance_id, region)
+            live = get_instance_live_status(instance_id, region, application=application)
             record.resource_status = live.get("state", "running")
+            if ec2_rec:
+                ec2_rec.state = live.get("state", "running")
             db.session.commit()
             return live
 
@@ -389,6 +416,9 @@ def control_ec2_instance(
             )
             record.resource_status = "terminated"
             record.terminated_at = utcnow()
+            if ec2_rec:
+                ec2_rec.state = "terminated"
+                ec2_rec.terminated_at = utcnow()
             open_uptime = InstanceUptimeLog.query.filter_by(
                 instance_id=instance_id, stopped_at=None
             ).first()
@@ -420,11 +450,17 @@ def delete_security_group_if_unused(
     if other_active > 0:
         return False
 
-    ec2 = boto3.client("ec2", region_name=region)
+    from ..models import SecurityGroup
+
+    ec2 = _resolve_ec2_client(region, application)
     try:
         ec2.delete_security_group(GroupId=sg_id)
         record.resource_status = "deleted"
         record.terminated_at = utcnow()
+        sg_rec = SecurityGroup.query.filter_by(group_id=sg_id, application_id=application.id).first()
+        if sg_rec:
+            sg_rec.status = "deleted"
+            sg_rec.deleted_at = utcnow()
         db.session.commit()
         return True
     except ClientError as exc:

@@ -95,6 +95,63 @@ def create_scheduled_task(
     return task
 
 
+def update_scheduled_task(
+    task: ScheduledTask,
+    application: Application,
+    user_id: int,
+    task_type: str | None = None,
+    schedule_mode: str | None = None,
+    scheduled_time_str: str | None = None,
+    timezone_name: str | None = None,
+    scheduled_date_str: str | None = None,
+    authorize_production: bool = False,
+) -> ScheduledTask:
+    """Update an existing scheduled EC2 start/stop task safely."""
+    next_type = task_type or task.task_type
+    next_mode = schedule_mode or task.schedule_mode
+    next_tz = timezone_name or task.timezone
+
+    if next_tz not in pytz.all_timezones_set:
+        raise SchedulerError("INVALID_TIMEZONE", f"Unknown timezone '{next_tz}'.", 422)
+    if (
+        application.environment_type == "production"
+        and next_type == "stop"
+        and not authorize_production
+    ):
+        raise SchedulerError(
+            "PRODUCTION_AUTH_REQUIRED",
+            "Production environments require explicit authorization for shutdown schedules.",
+            403,
+        )
+
+    if scheduled_time_str:
+        task.scheduled_time = dt_time.fromisoformat(
+            scheduled_time_str if len(scheduled_time_str) == 8 else f"{scheduled_time_str}:00"
+        )
+    if next_mode == "once":
+        if scheduled_date_str:
+            task.scheduled_date = date.fromisoformat(scheduled_date_str)
+        elif not task.scheduled_date:
+            raise SchedulerError("MISSING_DATE", "scheduled_date is required for one-time schedules.", 422)
+    else:
+        task.scheduled_date = None
+
+    task.task_type = next_type
+    task.schedule_mode = next_mode
+    task.timezone = next_tz
+    task.status = "pending" if task.is_enabled else "disabled"
+    log_activity(
+        activity=f"Updated scheduled EC2 {next_type} ({next_mode}) for {application.app_name}",
+        activity_type="schedule",
+        user_id=user_id,
+        application_id=application.id,
+        status="SUCCESS",
+        commit=False,
+    )
+    db.session.commit()
+    return task
+
+
 def _due_slot_key(task: ScheduledTask, now_utc: datetime) -> str | None:
     """Return unique YYYY-MM-DDTHH:MM slot key if task is due right now, else None."""
     if not task.is_enabled or task.status == "disabled":

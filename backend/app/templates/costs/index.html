@@ -1,20 +1,35 @@
 {% extends "layouts/base.html" %}
 {% block title %}Cost Estimation{% endblock %}
-{% block page_heading %}AWS EC2 Cost Estimation{% endblock %}
+{% block page_heading %}AWS EC2 &amp; EBS Cost Estimation &amp; Limits{% endblock %}
 
 {% block content %}
 <div class="alert alert-info small mb-3" id="costDisclaimer"></div>
 <div id="costWarnings" class="mb-3"></div>
 <div class="row g-3 mb-4">
-  <div class="col-md-4"><div class="de-card"><div class="de-kpi-label">Active Instances</div><div id="cInst" class="de-kpi-value mt-1">0</div></div></div>
-  <div class="col-md-4"><div class="de-card"><div class="de-kpi-label">Total Estimated Cost</div><div id="cTotal" class="de-kpi-value mt-1 text-primary">$0.00</div></div></div>
-  <div class="col-md-4"><div class="de-card"><div class="de-kpi-label">Projected Monthly</div><div id="cMonth" class="de-kpi-value mt-1">$0.00</div></div></div>
+  <div class="col-md-3"><div class="de-card"><div class="de-kpi-label">Active Instances / Limit</div><div id="cInst" class="de-kpi-value mt-1">0 / —</div></div></div>
+  <div class="col-md-3"><div class="de-card"><div class="de-kpi-label">Est. Accrued Total</div><div id="cTotal" class="de-kpi-value mt-1 text-primary">$0.00</div></div></div>
+  <div class="col-md-3"><div class="de-card"><div class="de-kpi-label">Projected Monthly (EC2 + EBS)</div><div id="cMonth" class="de-kpi-value mt-1">$0.00</div></div></div>
+  <div class="col-md-3"><div class="de-card"><div class="de-kpi-label">Monthly Spend Limit</div><div id="cLimit" class="de-kpi-value mt-1">$250.00</div></div></div>
 </div>
 <div class="de-card">
-  <table class="table table-sm align-middle mb-0">
-    <thead><tr><th>Application</th><th>Instance</th><th>Type / Region</th><th>Hours</th><th>Hourly</th><th>Daily</th><th>Monthly</th><th>Est. Total</th></tr></thead>
-    <tbody id="costBody"></tbody>
-  </table>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead>
+        <tr>
+          <th>Application</th>
+          <th>Instance</th>
+          <th>Type / Region</th>
+          <th>Hours</th>
+          <th>EC2 / hr</th>
+          <th>EBS Storage / mo</th>
+          <th>Daily</th>
+          <th>Monthly</th>
+          <th>Est. Total</th>
+        </tr>
+      </thead>
+      <tbody id="costBody"></tbody>
+    </table>
+  </div>
 </div>
 {% endblock %}
 
@@ -25,9 +40,10 @@ document.addEventListener("DOMContentLoaded", async () => {
     const res = await DeployEase.api("/api/v1/costs/overview");
     const d = res.data;
     document.getElementById("costDisclaimer").textContent = d.disclaimer;
-    document.getElementById("cInst").textContent = d.summary.active_instance_count;
+    document.getElementById("cInst").textContent = `${d.summary.active_instance_count} / ${d.summary.max_instances_limit || "—"}`;
     document.getElementById("cTotal").textContent = `$${Number(d.summary.total_estimated_cost_usd).toFixed(4)}`;
     document.getElementById("cMonth").textContent = `$${Number(d.summary.projected_monthly_cost_usd).toFixed(2)}`;
+    document.getElementById("cLimit").textContent = `$${Number(d.summary.monthly_spending_limit_usd || 250).toFixed(2)}`;
     document.getElementById("costWarnings").innerHTML = d.warnings.map(w => `<div class="alert alert-warning py-2 small mb-2">${DeployEase.escapeHtml(w.message)}</div>`).join("");
     document.getElementById("costBody").innerHTML = d.items.length ? d.items.map(i => `
       <tr>
@@ -35,11 +51,12 @@ document.addEventListener("DOMContentLoaded", async () => {
         <td><code>${DeployEase.escapeHtml(i.instance_id)}</code></td>
         <td>${DeployEase.escapeHtml(i.instance_type)} (${DeployEase.escapeHtml(i.region)})</td>
         <td>${i.running_hours}h</td>
-        <td>$${i.hourly_rate_usd}</td>
+        <td>$${i.ec2_hourly_usd}</td>
+        <td class="small">${i.ebs_size_gb} GiB (${DeployEase.escapeHtml(i.ebs_volume_type)}) · $${i.ebs_monthly_usd}</td>
         <td>$${i.estimated_daily_cost_usd}</td>
         <td>$${i.estimated_monthly_cost_usd}</td>
         <td class="fw-bold">$${i.estimated_total_cost_usd}</td>
-      </tr>`).join("") : `<tr><td colspan="8" class="text-center text-muted py-4">No active instances for cost estimation.</td></tr>`;
+      </tr>`).join("") : `<tr><td colspan="9" class="text-center text-muted py-4">No active instances for cost estimation.</td></tr>`;
   } catch (err) { DeployEase.toast(err.message, "error"); }
 });
 </script>

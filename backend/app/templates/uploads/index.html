@@ -1,0 +1,134 @@
+{% extends "layouts/base.html" %}
+{% block title %}Artifact Uploads{% endblock %}
+{% block page_heading %}Application ZIP Upload &amp; S3 Storage{% endblock %}
+
+{% block content %}
+<div class="row g-3">
+  <div class="col-lg-5">
+    <div class="de-card">
+      <h2 class="h6 fw-bold mb-2">Upload Application Archive</h2>
+      <p class="small text-muted">Upload a <code>.zip</code> archive (max <span id="maxMbLabel">50</span> MB). Archives are inspected for path traversal, symlinks, zip bombs, and malware before S3 storage.</p>
+      <form id="uploadForm">
+        <div class="mb-3">
+          <label class="form-label small">Target Application (optional — creates new if blank)</label>
+          <select id="appSel" class="form-select form-select-sm"><option value="">Auto-create from filename</option></select>
+        </div>
+        <div class="mb-3">
+          <label class="form-label small">ZIP Archive *</label>
+          <input type="file" id="zipFileInput" class="form-control form-control-sm" accept=".zip" required>
+        </div>
+        <div id="filePreviewBox" class="small text-muted mb-3 d-none">
+          <div><strong>Filename:</strong> <span id="prevName"></span></div>
+          <div><strong>Size:</strong> <span id="prevSize"></span></div>
+        </div>
+        <div class="progress mb-3 d-none" id="uploadProgressWrap" style="height: 18px;">
+          <div id="uploadProgressBar" class="progress-bar progress-bar-striped progress-bar-animated" style="width: 0%">0%</div>
+        </div>
+        <div id="uploadStatusBox" class="small mb-3"></div>
+        <button id="uploadBtn" type="submit" class="btn btn-sm btn-primary w-100">Upload &amp; Validate Archive</button>
+      </form>
+    </div>
+  </div>
+  <div class="col-lg-7">
+    <div class="de-card h-100">
+      <h2 class="h6 fw-bold mb-3">Uploaded Artifacts</h2>
+      <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0">
+          <thead><tr><th>Filename</th><th>Size</th><th>Scan / Validation</th><th>Storage</th><th>Created</th></tr></thead>
+          <tbody id="artifactsBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function loadArtifacts() {
+  try {
+    const [artRes, appsRes] = await Promise.all([
+      DeployEase.api("/api/v1/artifacts"),
+      DeployEase.api("/api/v1/applications?per_page=100")
+    ]);
+    document.getElementById("maxMbLabel").textContent = artRes.data.limits.max_upload_mb;
+    const sel = document.getElementById("appSel");
+    const existing = sel.value;
+    sel.innerHTML = `<option value="">Auto-create from filename</option>` +
+      appsRes.data.applications.map(a => `<option value="${a.id}">${DeployEase.escapeHtml(a.app_name)}</option>`).join("");
+    if (existing) sel.value = existing;
+
+    const tbody = document.getElementById("artifactsBody");
+    tbody.innerHTML = artRes.data.artifacts.length ? artRes.data.artifacts.map(a => `
+      <tr>
+        <td class="fw-semibold">${DeployEase.escapeHtml(a.original_filename)}<div class="small text-muted"><code>${DeployEase.escapeHtml(a.sha256_checksum.slice(0, 12))}...</code> · ${DeployEase.escapeHtml(a.detected_app_type || "manual select")} (${DeployEase.escapeHtml(a.detection_confidence || "unknown")})</div></td>
+        <td class="small">${(a.file_size_bytes / 1024).toFixed(1)} KB</td>
+        <td>${DeployEase.statusBadge(a.scan_status === "clean" ? "PASSED" : "FAILED")} ${DeployEase.statusBadge(a.validation_status === "valid" ? "SUCCESS" : "FAILED")}</td>
+        <td class="small"><code>${DeployEase.escapeHtml(a.s3_bucket || "local")}</code></td>
+        <td class="small">${DeployEase.formatDate(a.created_at)}</td>
+      </tr>`).join("") : `<tr><td colspan="5" class="text-center text-muted py-4">No ZIP artifacts uploaded yet.</td></tr>`;
+  } catch (err) { DeployEase.toast(err.message, "error"); }
+}
+
+document.getElementById("zipFileInput").addEventListener("change", (e) => {
+  const f = e.target.files[0];
+  const box = document.getElementById("filePreviewBox");
+  if (!f) { box.classList.add("d-none"); return; }
+  document.getElementById("prevName").textContent = f.name;
+  document.getElementById("prevSize").textContent = `${(f.size / 1024).toFixed(1)} KB`;
+  box.classList.remove("d-none");
+});
+
+document.getElementById("uploadForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const file = document.getElementById("zipFileInput").files[0];
+  if (!file) return;
+  const formData = new FormData();
+  formData.append("file", file);
+  const appId = document.getElementById("appSel").value;
+  if (appId) formData.append("application_id", appId);
+
+  const wrap = document.getElementById("uploadProgressWrap");
+  const bar = document.getElementById("uploadProgressBar");
+  const statusBox = document.getElementById("uploadStatusBox");
+  wrap.classList.remove("d-none");
+  bar.style.width = "0%";
+  bar.textContent = "0%";
+  statusBox.innerHTML = "";
+
+  const xhr = new XMLHttpRequest();
+  xhr.open("POST", "/api/v1/artifacts/upload", true);
+  const csrf = document.querySelector('meta[name="csrf-token"]')?.getAttribute("content");
+  if (csrf) xhr.setRequestHeader("X-CSRFToken", csrf);
+
+  xhr.upload.onprogress = (ev) => {
+    if (ev.lengthComputable) {
+      const pct = Math.round((ev.loaded / ev.total) * 100);
+      bar.style.width = `${pct}%`;
+      bar.textContent = `${pct}%`;
+    }
+  };
+  xhr.onload = () => {
+    const resp = JSON.parse(xhr.responseText || "{}");
+    if (xhr.status >= 200 && xhr.status < 300) {
+      const art = resp.data.artifact;
+      const det = art.detection_details?.detection || {};
+      const detSummary = det.requires_user_selection
+        ? `Manual selection required (${DeployEase.escapeHtml(det.message || "ambiguous")})`
+        : `Detected: <strong>${DeployEase.escapeHtml(art.detected_app_type)}</strong> (${DeployEase.escapeHtml(art.detection_confidence)})`;
+      statusBox.innerHTML = `<div class="alert alert-success py-2 mb-0">Upload complete &amp; validated (${art.detection_details.entry_count} files). ${detSummary}</div>`;
+      DeployEase.toast("Artifact uploaded and analyzed!", "success");
+      loadArtifacts();
+    } else {
+      const msg = resp?.error?.message || "Upload failed.";
+      statusBox.innerHTML = `<div class="alert alert-danger py-2 mb-0">${DeployEase.escapeHtml(msg)}</div>`;
+      DeployEase.toast(msg, "error");
+    }
+  };
+  xhr.onerror = () => DeployEase.toast("Network error during upload.", "error");
+  xhr.send(formData);
+});
+
+document.addEventListener("DOMContentLoaded", loadArtifacts);
+</script>
+{% endblock %}

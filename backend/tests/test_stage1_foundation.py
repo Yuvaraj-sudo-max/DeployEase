@@ -21,9 +21,17 @@ def test_health_endpoint(client):
 
 def test_default_seeds_created(app):
     templates = DeploymentTemplate.query.all()
-    assert len(templates) == 5
+    assert len(templates) == 7
     types = {t.application_type for t in templates}
-    assert types == {"php", "laravel", "flask", "nodejs", "wordpress"}
+    assert types == {
+        "static_html",
+        "php",
+        "laravel",
+        "flask",
+        "django",
+        "nodejs",
+        "wordpress",
+    }
 
 
 def test_secret_encryption_and_redaction(app):

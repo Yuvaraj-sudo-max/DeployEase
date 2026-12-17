@@ -1,12 +1,37 @@
 {% extends "layouts/base.html" %}
 {% block title %}EC2 &amp; Service Management{% endblock %}
-{% block page_heading %}Server &amp; Application Controls{% endblock %}
+{% block page_heading %}EC2 Instance &amp; Application Service Management{% endblock %}
 
 {% block content %}
+<div class="de-card mb-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+  <div class="d-flex flex-wrap gap-2">
+    <input id="searchInput" type="text" class="form-control form-control-sm" style="width:220px" placeholder="Search application or instance...">
+    <select id="statusFilter" class="form-select form-select-sm" style="width:160px">
+      <option value="">All Service States</option>
+      <option value="Running">Running</option>
+      <option value="Stopped">Stopped</option>
+      <option value="Deploying">Deploying</option>
+      <option value="Failed">Failed</option>
+    </select>
+  </div>
+  <button id="syncBtn" class="btn btn-sm btn-outline-primary"><i class="bi bi-arrow-clockwise"></i> Sync Live AWS States</button>
+</div>
+
 <div class="de-card">
   <div class="table-responsive">
     <table class="table table-hover align-middle mb-0">
-      <thead><tr><th>Application</th><th>EC2 Instance</th><th>Public IP</th><th>Status</th><th>App Service</th><th>EC2 Host</th></tr></thead>
+      <thead>
+        <tr>
+          <th>Application</th>
+          <th>EC2 Instance</th>
+          <th>Region / Type</th>
+          <th>Public / Private IP</th>
+          <th>App Service</th>
+          <th>EC2 Instance State</th>
+          <th>Service Controls</th>
+          <th>EC2 Controls</th>
+        </tr>
+      </thead>
       <tbody id="serversBody"></tbody>
     </table>
   </div>
@@ -15,38 +40,58 @@
 
 {% block scripts %}
 <script>
-async function loadServers() {
-  const res = await DeployEase.api("/api/v1/applications?per_page=100");
+let allApps = [];
+
+function renderServers() {
+  const q = document.getElementById("searchInput").value.trim().toLowerCase();
+  const st = document.getElementById("statusFilter").value;
+  const rows = allApps.filter(a => {
+    const matchText = !q || (a.app_name || "").toLowerCase().includes(q) || (a.instance_id || "").toLowerCase().includes(q);
+    const matchStatus = !st || a.current_status === st;
+    return matchText && matchStatus;
+  });
+
   const tbody = document.getElementById("serversBody");
-  tbody.innerHTML = res.data.applications.length ? res.data.applications.map(a => `
+  tbody.innerHTML = rows.length ? rows.map(a => `
     <tr>
-      <td><a href="/applications/${a.id}" class="fw-semibold text-decoration-none">${DeployEase.escapeHtml(a.app_name)}</a></td>
+      <td>
+        <a href="/applications/${a.id}" class="fw-semibold text-decoration-none">${DeployEase.escapeHtml(a.app_name)}</a>
+        <div class="small text-muted">${DeployEase.escapeHtml(a.deployment_type)} · ${DeployEase.escapeHtml(a.environment_type)}</div>
+      </td>
       <td><code>${DeployEase.escapeHtml(a.instance_id || "Not deployed")}</code></td>
-      <td>${DeployEase.escapeHtml(a.public_ip || "—")}</td>
-      <td>${DeployEase.statusBadge(a.current_status)}</td>
+      <td class="small">${DeployEase.escapeHtml(a.region || "—")}<br><span class="text-muted">${DeployEase.escapeHtml(a.instance_type || "—")}</span></td>
+      <td class="small">Pub: ${DeployEase.escapeHtml(a.public_ip || "—")}<br>Priv: ${DeployEase.escapeHtml(a.private_ip || "—")}</td>
+      <td>${DeployEase.statusBadge(a.app_service_status || a.current_status)}</td>
+      <td>${DeployEase.statusBadge(a.ec2_state || "none")}</td>
       <td>
         <div class="btn-group btn-group-sm">
           <button class="btn btn-outline-success act-svc" data-id="${a.id}" data-act="start" ${!a.instance_id ? "disabled" : ""}>Start</button>
           <button class="btn btn-outline-warning act-svc" data-id="${a.id}" data-act="restart" ${!a.instance_id ? "disabled" : ""}>Restart</button>
           <button class="btn btn-outline-danger act-svc" data-id="${a.id}" data-act="stop" ${!a.instance_id ? "disabled" : ""}>Stop</button>
+          <button class="btn btn-outline-primary act-svc" data-id="${a.id}" data-act="redeploy" ${!a.instance_id ? "disabled" : ""}>Redeploy</button>
         </div>
       </td>
       <td>
         <div class="btn-group btn-group-sm">
-          <button class="btn btn-outline-primary act-ec2" data-id="${a.id}" data-act="start" ${!a.instance_id ? "disabled" : ""}>Start EC2</button>
-          <button class="btn btn-outline-secondary act-ec2" data-id="${a.id}" data-act="stop" ${!a.instance_id ? "disabled" : ""}>Stop EC2</button>
+          <button class="btn btn-outline-primary act-ec2" data-id="${a.id}" data-act="start" ${!a.instance_id ? "disabled" : ""}>Start</button>
+          <button class="btn btn-outline-secondary act-ec2" data-id="${a.id}" data-act="stop" ${!a.instance_id ? "disabled" : ""}>Stop</button>
           <button class="btn btn-outline-dark act-ec2" data-id="${a.id}" data-act="reboot" ${!a.instance_id ? "disabled" : ""}>Reboot</button>
         </div>
       </td>
-    </tr>`).join("") : `<tr><td colspan="6" class="text-center text-muted py-4">No applications available.</td></tr>`;
+    </tr>`).join("") : `<tr><td colspan="8" class="text-center text-muted py-4">No applications match your filter.</td></tr>`;
 
   document.querySelectorAll(".act-svc").forEach(b => b.addEventListener("click", async () => {
     try {
       const r = await DeployEase.api(`/api/v1/applications/${b.dataset.id}/service/${b.dataset.act}`, { method: "POST" });
       DeployEase.toast(r.data.message, "success");
+      if (b.dataset.act === "redeploy" && r.data.deployment_id) {
+        window.location.href = `/deployments/${r.data.deployment_id}`;
+        return;
+      }
       loadServers();
     } catch (e) { DeployEase.toast(e.message, "error"); }
   }));
+
   document.querySelectorAll(".act-ec2").forEach(b => b.addEventListener("click", async () => {
     try {
       const r = await DeployEase.api(`/api/v1/applications/${b.dataset.id}/ec2/${b.dataset.act}`, { method: "POST" });
@@ -55,6 +100,25 @@ async function loadServers() {
     } catch (e) { DeployEase.toast(e.message, "error"); }
   }));
 }
+
+async function loadServers() {
+  try {
+    const res = await DeployEase.api("/api/v1/applications?per_page=100");
+    allApps = res.data.applications || [];
+    renderServers();
+  } catch (err) { DeployEase.toast(err.message, "error"); }
+}
+
+document.getElementById("searchInput").addEventListener("input", renderServers);
+document.getElementById("statusFilter").addEventListener("change", renderServers);
+document.getElementById("syncBtn").addEventListener("click", async () => {
+  try {
+    const r = await DeployEase.api("/api/v1/resources/sync", { method: "POST" });
+    DeployEase.toast(`Synced ${r.data.synced_count} EC2 instance(s) from AWS.`, "info");
+    loadServers();
+  } catch (err) { DeployEase.toast(err.message, "error"); }
+});
+
 document.addEventListener("DOMContentLoaded", loadServers);
 </script>
 {% endblock %}
