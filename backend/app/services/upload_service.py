@@ -1,4 +1,4 @@
-"""Secure ZIP archive upload, integrity/security inspection, malware scan, and storage (Section 7)."""
+"""Secure ZIP archive upload, automatic bloat management, stage discovery, and S3 storage (Section 7)."""
 
 from __future__ import annotations
 
@@ -26,10 +26,99 @@ from .audit_service import log_activity
 from .aws_iam_service import get_boto3_session_for_account
 from .aws_s3_service import AwsS3Error, generate_presigned_download_url, upload_artifact_bytes
 
-MAX_ARCHIVE_ENTRIES = 5000
+MAX_ARCHIVE_ENTRIES = 20000
+MAX_RAW_ARCHIVE_ENTRIES = 100000
 MAX_UNCOMPRESSED_BYTES = 512 * 1024 * 1024  # 512 MiB extraction bomb ceiling
 MAX_COMPRESSION_RATIO = 100.0
 EICAR_SIGNATURE = b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
+
+# Dependency, virtualenv, VCS, and cache folders installed/generated freshly on target EC2
+PRUNABLE_BLOAT_DIRS: frozenset[str] = frozenset(
+    {
+        "node_modules",
+        ".venv",
+        "venv",
+        "vendor",
+        ".git",
+        "__pycache__",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".tox",
+    }
+)
+
+STACK_PIPELINE_STAGES: dict[str, list[dict[str, str]]] = {
+    "static_html": [
+        {"stage": "VALIDATING", "label": "Validate static HTML assets & index.html"},
+        {"stage": "AUTHORIZING", "label": "Verify AWS IAM & S3 artifact authorization"},
+        {"stage": "PROVISIONING", "label": "Provision Security Group, EBS & Ubuntu 24.04 EC2"},
+        {"stage": "INSTALLING", "label": "Run ubuntu_24_setup.sh + Nginx/Apache installer"},
+        {"stage": "CONFIGURING", "label": "Stage HTML/CSS/JS files & web server vhost"},
+        {"stage": "HEALTH_CHECKING", "label": "Verify live HTTP 200 response before RUNNING"},
+    ],
+    "php": [
+        {"stage": "VALIDATING", "label": "Validate PHP source structure"},
+        {"stage": "AUTHORIZING", "label": "Verify AWS IAM & S3 artifact authorization"},
+        {"stage": "PROVISIONING", "label": "Provision Security Group, EBS & Ubuntu 24.04 EC2"},
+        {"stage": "INSTALLING", "label": "Install PHP runtime, extensions & Apache/Nginx"},
+        {"stage": "CONFIGURING", "label": "Deploy PHP source, permissions & .env"},
+        {"stage": "HEALTH_CHECKING", "label": "Verify HTTP PHP execution probe before RUNNING"},
+    ],
+    "flask": [
+        {"stage": "VALIDATING", "label": "Validate Flask entry point & requirements.txt"},
+        {"stage": "AUTHORIZING", "label": "Verify AWS IAM & S3 artifact authorization"},
+        {"stage": "PROVISIONING", "label": "Provision Security Group, EBS & Ubuntu 24.04 EC2"},
+        {"stage": "INSTALLING", "label": "Install Python 3, venv, pip deps & Gunicorn"},
+        {"stage": "CONFIGURING", "label": "Configure systemd service, .env & Nginx proxy"},
+        {"stage": "HEALTH_CHECKING", "label": "Verify live HTTP endpoint probe before RUNNING"},
+    ],
+    "django": [
+        {"stage": "VALIDATING", "label": "Validate Django manage.py & requirements.txt"},
+        {"stage": "AUTHORIZING", "label": "Verify AWS IAM & S3 artifact authorization"},
+        {"stage": "PROVISIONING", "label": "Provision Security Group, EBS & Ubuntu 24.04 EC2"},
+        {"stage": "INSTALLING", "label": "Install Python 3, venv, Django deps & Gunicorn"},
+        {"stage": "CONFIGURING", "label": "Configure systemd, staticfiles, .env & Nginx proxy"},
+        {"stage": "HEALTH_CHECKING", "label": "Verify live HTTP endpoint probe before RUNNING"},
+    ],
+    "nodejs": [
+        {"stage": "VALIDATING", "label": "Validate package.json & Node.js entry point"},
+        {"stage": "AUTHORIZING", "label": "Verify AWS IAM & S3 artifact authorization"},
+        {"stage": "PROVISIONING", "label": "Provision Security Group, EBS & Ubuntu 24.04 EC2"},
+        {"stage": "INSTALLING", "label": "Install Node.js LTS, npm deps & PM2"},
+        {"stage": "CONFIGURING", "label": "Configure PM2 daemon, .env & Nginx reverse proxy"},
+        {"stage": "HEALTH_CHECKING", "label": "Verify live HTTP endpoint probe before RUNNING"},
+    ],
+    "laravel": [
+        {"stage": "VALIDATING", "label": "Validate artisan & composer.json"},
+        {"stage": "AUTHORIZING", "label": "Verify AWS IAM & S3 artifact authorization"},
+        {"stage": "PROVISIONING", "label": "Provision Security Group, EBS & Ubuntu 24.04 EC2"},
+        {"stage": "INSTALLING", "label": "Install PHP, extensions, Composer & vendor deps"},
+        {"stage": "CONFIGURING", "label": "Configure storage permissions, .env & Apache/Nginx"},
+        {"stage": "HEALTH_CHECKING", "label": "Verify live HTTP endpoint probe before RUNNING"},
+    ],
+    "wordpress": [
+        {"stage": "VALIDATING", "label": "Validate WordPress files & database env vars"},
+        {"stage": "AUTHORIZING", "label": "Verify AWS IAM & S3 artifact authorization"},
+        {"stage": "PROVISIONING", "label": "Provision Security Group, EBS & Ubuntu 24.04 EC2"},
+        {"stage": "INSTALLING", "label": "Install Apache/Nginx, PHP & WordPress core"},
+        {"stage": "CONFIGURING", "label": "Configure wp-config database link & permissions"},
+        {"stage": "HEALTH_CHECKING", "label": "Verify live HTTP endpoint probe before RUNNING"},
+    ],
+}
+
+
+def build_pipeline_stages_for_stack(stack_type: str | None) -> list[dict[str, str]]:
+    """Return discovered automated deployment stages for the detected stack."""
+    if stack_type and stack_type in STACK_PIPELINE_STAGES:
+        return STACK_PIPELINE_STAGES[stack_type]
+    return [
+        {"stage": "VALIDATING", "label": "Select application stack & verify entry configuration"},
+        {"stage": "AUTHORIZING", "label": "Verify AWS IAM & S3 artifact authorization"},
+        {"stage": "PROVISIONING", "label": "Provision Security Group, EBS & Ubuntu 24.04 EC2"},
+        {"stage": "INSTALLING", "label": "Bootstrap Ubuntu 24.04 OS & selected runtime"},
+        {"stage": "CONFIGURING", "label": "Deploy source archive, .env & web server"},
+        {"stage": "HEALTH_CHECKING", "label": "Verify live HTTP endpoint probe before RUNNING"},
+    ]
 
 
 class UploadValidationError(Exception):
@@ -64,12 +153,25 @@ def _is_symlink_entry(info: zipfile.ZipInfo) -> bool:
     return stat.S_ISLNK(unix_mode)
 
 
-def scan_archive_for_malware(raw_bytes: bytes, zf: zipfile.ZipFile) -> tuple[bool, str]:
+def _find_bloat_segment(filename: str) -> str | None:
+    """Return matching non-source bloat folder segment if entry belongs to deps/VCS/cache."""
+    parts = [p for p in filename.replace("\\", "/").split("/") if p]
+    for seg in parts:
+        if seg in PRUNABLE_BLOAT_DIRS:
+            return seg
+    return None
+
+
+def scan_archive_for_malware(
+    raw_bytes: bytes,
+    zf: zipfile.ZipFile,
+    scan_entries: list[zipfile.ZipInfo] | None = None,
+) -> tuple[bool, str]:
     """Run malware signature checks and ClamAV scan (when clamscan is available)."""
     if EICAR_SIGNATURE in raw_bytes:
         return False, "Malware test signature (EICAR) detected in uploaded archive."
 
-    for info in zf.infolist():
+    for info in (scan_entries if scan_entries is not None else zf.infolist()):
         if info.is_dir():
             continue
         if info.file_size <= 2 * 1024 * 1024:
@@ -102,7 +204,7 @@ def scan_archive_for_malware(raw_bytes: bytes, zf: zipfile.ZipFile) -> tuple[boo
 
 
 def inspect_zip_archive(raw_bytes: bytes, filename: str, max_bytes: int) -> dict[str, Any]:
-    """Validate ZIP magic, size, CRC integrity, entry paths, symlinks, zip bombs, and malware."""
+    """Validate ZIP security, auto-prune dependency/VCS bloat, and repackage clean source ZIP."""
     safe_name = secure_filename(filename or "")
     allowed_exts = current_app.config.get("ALLOWED_ARCHIVE_EXTENSIONS", (".zip",))
     if not safe_name or not any(safe_name.lower().endswith(ext) for ext in allowed_exts):
@@ -121,6 +223,9 @@ def inspect_zip_archive(raw_bytes: bytes, filename: str, max_bytes: int) -> dict
             413,
         )
 
+    max_entries = int(current_app.config.get("MAX_ARCHIVE_ENTRIES", MAX_ARCHIVE_ENTRIES))
+    max_raw_entries = int(current_app.config.get("MAX_RAW_ARCHIVE_ENTRIES", MAX_RAW_ARCHIVE_ENTRIES))
+
     buf = io.BytesIO(raw_bytes)
     if not zipfile.is_zipfile(buf):
         raise UploadValidationError("INVALID_ZIP", "File is not a valid ZIP archive.", 422)
@@ -137,17 +242,22 @@ def inspect_zip_archive(raw_bytes: bytes, filename: str, max_bytes: int) -> dict
                 )
 
             entries = zf.infolist()
-            if len(entries) == 0:
+            raw_entry_count = len(entries)
+            if raw_entry_count == 0:
                 raise UploadValidationError("EMPTY_ZIP", "ZIP archive contains no entries.", 422)
-            if len(entries) > MAX_ARCHIVE_ENTRIES:
+            if raw_entry_count > max_raw_entries:
                 raise UploadValidationError(
                     "ZIP_TOO_MANY_ENTRIES",
-                    f"ZIP archive exceeds max entry count ({MAX_ARCHIVE_ENTRIES}).",
+                    f"ZIP archive exceeds hard raw entry ceiling ({max_raw_entries}). Remove node_modules/.venv/.git before zipping.",
                     422,
                 )
 
-            total_uncompressed = 0
+            total_uncompressed_kept = 0
             file_paths: list[str] = []
+            kept_infos: list[zipfile.ZipInfo] = []
+            pruned_entry_count = 0
+            pruned_folders: set[str] = set()
+
             for info in entries:
                 if _is_unsafe_zip_entry(info.filename):
                     raise UploadValidationError(
@@ -161,13 +271,6 @@ def inspect_zip_archive(raw_bytes: bytes, filename: str, max_bytes: int) -> dict
                         f"Symbolic links are prohibited in uploaded archives: {info.filename}",
                         400,
                     )
-                total_uncompressed += info.file_size
-                if total_uncompressed > MAX_UNCOMPRESSED_BYTES:
-                    raise UploadValidationError(
-                        "ZIP_BOMB_DETECTED",
-                        "Archive uncompressed size exceeds safety ceiling.",
-                        400,
-                    )
                 if info.compress_size > 0 and info.file_size > 1024 * 1024:
                     ratio = info.file_size / info.compress_size
                     if ratio > MAX_COMPRESSION_RATIO:
@@ -176,22 +279,69 @@ def inspect_zip_archive(raw_bytes: bytes, filename: str, max_bytes: int) -> dict
                             f"Suspicious compression ratio ({ratio:.1f}:1) rejected for {info.filename}.",
                             400,
                         )
+
+                bloat_seg = _find_bloat_segment(info.filename)
+                if bloat_seg:
+                    pruned_entry_count += 1
+                    pruned_folders.add(bloat_seg)
+                    continue
+
+                total_uncompressed_kept += info.file_size
+                if total_uncompressed_kept > MAX_UNCOMPRESSED_BYTES:
+                    raise UploadValidationError(
+                        "ZIP_BOMB_DETECTED",
+                        "Archive uncompressed size exceeds safety ceiling.",
+                        400,
+                    )
+                kept_infos.append(info)
                 if not info.is_dir():
                     file_paths.append(info.filename.replace("\\", "/"))
 
-            clean, scan_msg = scan_archive_for_malware(raw_bytes, zf)
+            if not file_paths:
+                raise UploadValidationError(
+                    "EMPTY_SOURCE_ARCHIVE",
+                    "Archive contained only ignored dependency/cache directories and no deployable source files.",
+                    422,
+                )
+            if len(kept_infos) > max_entries:
+                raise UploadValidationError(
+                    "ZIP_TOO_MANY_ENTRIES",
+                    f"Source file count ({len(kept_infos)}) exceeds max entry limit ({max_entries}) even after pruning {pruned_entry_count} dependency entries.",
+                    422,
+                )
+
+            clean, scan_msg = scan_archive_for_malware(raw_bytes, zf, scan_entries=kept_infos)
             if not clean:
                 raise UploadValidationError("MALWARE_DETECTED", scan_msg, 400)
+
+            # Repackage clean source-only ZIP when bloat entries were automatically stripped
+            if pruned_entry_count > 0:
+                clean_buf = io.BytesIO()
+                with zipfile.ZipFile(clean_buf, "w", compression=zipfile.ZIP_DEFLATED) as out_zf:
+                    for info in kept_infos:
+                        if info.is_dir():
+                            continue
+                        new_info = zipfile.ZipInfo(info.filename, date_time=info.date_time)
+                        new_info.external_attr = info.external_attr
+                        out_zf.writestr(new_info, zf.read(info.filename))
+                cleaned_bytes = clean_buf.getvalue()
+            else:
+                cleaned_bytes = raw_bytes
     except zipfile.BadZipFile as exc:
         raise UploadValidationError("INVALID_ZIP", f"Invalid ZIP archive: {exc}", 422) from exc
 
     return {
         "safe_filename": safe_name,
-        "file_size_bytes": len(raw_bytes),
-        "sha256": hashlib.sha256(raw_bytes).hexdigest(),
+        "cleaned_bytes": cleaned_bytes,
+        "file_size_bytes": len(cleaned_bytes),
+        "raw_file_size_bytes": len(raw_bytes),
+        "sha256": hashlib.sha256(cleaned_bytes).hexdigest(),
+        "raw_entry_count": raw_entry_count,
+        "pruned_entry_count": pruned_entry_count,
+        "pruned_folders": sorted(pruned_folders),
         "entry_count": len(file_paths),
         "file_paths": file_paths,
-        "total_uncompressed_bytes": total_uncompressed,
+        "total_uncompressed_bytes": total_uncompressed_kept,
         "scan_message": scan_msg,
     }
 
@@ -202,7 +352,7 @@ def process_zip_upload(
     application_id: int | None = None,
     aws_account_record_id: int | None = None,
 ) -> ApplicationArtifact:
-    """Validate, scan, store ZIP artifact in private S3 (or local dev quarantine), and persist metadata."""
+    """Validate, auto-prune bloat, detect stack & stages, store in S3/local, and persist metadata."""
     raw_bytes = file_storage.read()
     max_mb = int(current_app.config.get("MAX_UPLOAD_MB", 50))
     inspection = inspect_zip_archive(
@@ -210,7 +360,9 @@ def process_zip_upload(
         filename=file_storage.filename or "",
         max_bytes=max_mb * 1024 * 1024,
     )
-    detection = detect_application_from_zip(raw_bytes)
+    cleaned_bytes = inspection["cleaned_bytes"]
+    detection = detect_application_from_zip(cleaned_bytes)
+    pipeline_stages = build_pipeline_stages_for_stack(detection.get("detected_type"))
 
     if application_id is None:
         detected_stack = detection.get("detected_type") or "static_html"
@@ -249,7 +401,7 @@ def process_zip_upload(
             session=session,
             bucket_name=bucket_name,
             key=s3_key,
-            data=raw_bytes,
+            data=cleaned_bytes,
             sha256_hex=inspection["sha256"],
             region=region,
             retention_days=int(current_app.config.get("ARTIFACT_RETENTION_DAYS", 30)),
@@ -260,7 +412,7 @@ def process_zip_upload(
         local_dir = Path(current_app.instance_path) / "artifacts" / f"app-{application_id}"
         local_dir.mkdir(parents=True, exist_ok=True)
         local_path = local_dir / f"{artifact_uuid}-{inspection['safe_filename']}"
-        local_path.write_bytes(raw_bytes)
+        local_path.write_bytes(cleaned_bytes)
         bucket_name = "local-dev-quarantine"
         s3_key = str(local_path)
     else:
@@ -269,6 +421,13 @@ def process_zip_upload(
             "ARTIFACT_S3_BUCKET must be configured in production.",
             500,
         )
+
+    file_stats = {
+        "raw_entry_count": inspection["raw_entry_count"],
+        "pruned_entry_count": inspection["pruned_entry_count"],
+        "pruned_folders": inspection["pruned_folders"],
+        "source_file_count": inspection["entry_count"],
+    }
 
     artifact = ApplicationArtifact(
         application_id=application_id,
@@ -287,13 +446,18 @@ def process_zip_upload(
             "entry_count": inspection["entry_count"],
             "file_paths": inspection["file_paths"][:200],
             "total_uncompressed_bytes": inspection["total_uncompressed_bytes"],
+            "file_stats": file_stats,
+            "pipeline_stages": pipeline_stages,
             "detection": detection,
         },
         uploaded_by=user_id,
     )
     db.session.add(artifact)
     log_activity(
-        activity=f"Uploaded verified ZIP artifact '{artifact.original_filename}' ({artifact.file_size_bytes} bytes)",
+        activity=(
+            f"Uploaded verified ZIP artifact '{artifact.original_filename}' "
+            f"({inspection['entry_count']} source files; pruned {inspection['pruned_entry_count']} bloat entries)"
+        ),
         activity_type="upload",
         user_id=user_id,
         application_id=application_id,

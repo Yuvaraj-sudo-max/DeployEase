@@ -49,6 +49,8 @@ class BaseConfig:
     ARTIFACT_S3_BUCKET: str = os.environ.get("ARTIFACT_S3_BUCKET", "")
     MAX_UPLOAD_MB: int = int(os.environ.get("MAX_UPLOAD_MB", "50"))
     MAX_CONTENT_LENGTH: int = int(os.environ.get("MAX_UPLOAD_MB", "50")) * 1024 * 1024
+    MAX_ARCHIVE_ENTRIES: int = int(os.environ.get("MAX_ARCHIVE_ENTRIES", "20000"))
+    MAX_RAW_ARCHIVE_ENTRIES: int = int(os.environ.get("MAX_RAW_ARCHIVE_ENTRIES", "100000"))
     ALLOWED_ARCHIVE_EXTENSIONS: tuple[str, ...] = (".zip",)
     PRESIGNED_URL_EXPIRY_SECONDS: int = int(os.environ.get("PRESIGNED_URL_EXPIRY_SECONDS", "900"))
     ARTIFACT_RETENTION_DAYS: int = int(os.environ.get("ARTIFACT_RETENTION_DAYS", "30"))

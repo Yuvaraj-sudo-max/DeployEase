@@ -50,6 +50,7 @@
         <span id="wDetectBadge" class="badge bg-secondary">Awaiting Source</span>
       </div>
       <div id="wDetectMessage" class="small text-muted mb-2">Upload a ZIP or inspect a GitHub repository to auto-detect stack, or choose manually below.</div>
+      <div id="wPipelineStages" class="small mb-2 d-none"></div>
       <div class="row g-2">
         <div class="col-md-4"><label class="form-label small" for="wAppType">Application Stack *</label>
           <select id="wAppType" class="form-select form-select-sm">
@@ -258,8 +259,14 @@ document.getElementById("wUploadBtn").addEventListener("click", () => {
     if (xhr.status >= 200 && xhr.status < 300) {
       const art = r.data.artifact;
       uploadedArtifactId = art.id;
-      const det = art.detection_details?.detection || {};
-      document.getElementById("wUploadInfo").innerHTML = `<span class="text-success fw-semibold">Uploaded ${DeployEase.escapeHtml(art.original_filename)} (${(art.file_size_bytes/1024).toFixed(1)} KB) — Clean &amp; Valid</span>`;
+      const details = art.detection_details || {};
+      const det = details.detection || {};
+      const stats = details.file_stats || {};
+      const stages = details.pipeline_stages || [];
+      const pruneNote = stats.pruned_entry_count > 0
+        ? ` · Auto-cleaned ${stats.pruned_entry_count} entries from ${(stats.pruned_folders || []).join(", ")}`
+        : "";
+      document.getElementById("wUploadInfo").innerHTML = `<span class="text-success fw-semibold">Uploaded ${DeployEase.escapeHtml(art.original_filename)} (${(art.file_size_bytes/1024).toFixed(1)} KB, ${stats.source_file_count || details.entry_count || 0} source files${DeployEase.escapeHtml(pruneNote)}) — Clean &amp; Valid</span>`;
       if (det.detected_type) {
         document.getElementById("wAppType").value = det.detected_type;
         document.getElementById("wWebServer").value = det.suggested_web_server || "nginx";
@@ -272,6 +279,12 @@ document.getElementById("wUploadBtn").addEventListener("click", () => {
         document.getElementById("wDetectBadge").textContent = "Selection Required";
       }
       document.getElementById("wDetectMessage").textContent = det.message || "";
+      const stageBox = document.getElementById("wPipelineStages");
+      if (stages.length) {
+        stageBox.classList.remove("d-none");
+        stageBox.innerHTML = `<div class="fw-semibold mb-1">Auto-Discovered AWS Deployment Stages (${stages.length}):</div>` +
+          stages.map((s, idx) => `<span class="badge text-bg-light border me-1 mb-1">${idx + 1}. ${DeployEase.escapeHtml(s.stage)}: ${DeployEase.escapeHtml(s.label)}</span>`).join("");
+      }
       evaluateSummary();
     } else {
       DeployEase.toast(r?.error?.message || "Upload failed.", "error");

@@ -112,11 +112,20 @@ document.getElementById("uploadForm").addEventListener("submit", (e) => {
     const resp = JSON.parse(xhr.responseText || "{}");
     if (xhr.status >= 200 && xhr.status < 300) {
       const art = resp.data.artifact;
-      const det = art.detection_details?.detection || {};
+      const details = art.detection_details || {};
+      const det = details.detection || {};
+      const stats = details.file_stats || {};
+      const stages = details.pipeline_stages || [];
+      const pruneMsg = stats.pruned_entry_count > 0
+        ? ` Auto-pruned ${stats.pruned_entry_count} dependency/cache entries (${(stats.pruned_folders || []).join(", ")}).`
+        : "";
       const detSummary = det.requires_user_selection
         ? `Manual selection required (${DeployEase.escapeHtml(det.message || "ambiguous")})`
         : `Detected: <strong>${DeployEase.escapeHtml(art.detected_app_type)}</strong> (${DeployEase.escapeHtml(art.detection_confidence)})`;
-      statusBox.innerHTML = `<div class="alert alert-success py-2 mb-0">Upload complete &amp; validated (${art.detection_details.entry_count} files). ${detSummary}</div>`;
+      const stageHtml = stages.length
+        ? `<div class="mt-1 small"><strong>Stages:</strong> ${stages.map(s => DeployEase.escapeHtml(s.stage)).join(" &rarr; ")}</div>`
+        : "";
+      statusBox.innerHTML = `<div class="alert alert-success py-2 mb-0">Upload complete (${stats.source_file_count || details.entry_count} clean files.${DeployEase.escapeHtml(pruneMsg)}) ${detSummary}${stageHtml}</div>`;
       DeployEase.toast("Artifact uploaded and analyzed!", "success");
       loadArtifacts();
     } else {
