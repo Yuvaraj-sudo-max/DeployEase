@@ -19,6 +19,12 @@ if str(BACKEND_DIR) not in sys.path:
 
 
 def main() -> None:
+    try:
+        from dotenv import load_dotenv
+        load_dotenv(ROOT_DIR / ".env")
+    except Exception:
+        pass
+
     os.environ.setdefault("FLASK_ENV", "development")
     os.environ.setdefault("FLASK_APP", str(BACKEND_DIR / "wsgi.py"))
     os.environ.setdefault("SECRET_KEY", "local-dev-secret-key-at-least-32-chars")

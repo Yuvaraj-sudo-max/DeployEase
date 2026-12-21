@@ -19,7 +19,8 @@ def create_app(
     config_name: str | None = None, config_overrides: dict | None = None
 ) -> Flask:
     """Create and configure the DeployEase Flask application."""
-    load_dotenv()
+    if "PYTEST_CURRENT_TEST" not in os.environ:
+        load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
     env_name = config_name or os.environ.get("FLASK_ENV", "development")
     config_cls = CONFIG_MAP.get(env_name, CONFIG_MAP["development"])
@@ -33,6 +34,20 @@ def create_app(
         static_folder=str(base_dir / "static"),
     )
     app.config.from_object(config_cls)
+    if not app.config.get("TESTING"):
+        # Refresh runtime environment values loaded by load_dotenv()
+        for env_key in (
+            "SECRET_KEY",
+            "DEPLOYEASE_MASTER_KEY",
+            "AWS_DEFAULT_REGION",
+            "ARTIFACT_S3_BUCKET",
+            "WORKLOAD_IAM_INSTANCE_PROFILE",
+            "CONTROL_PLANE_INSTANCE_ID",
+        ):
+            if os.environ.get(env_key):
+                app.config[env_key] = os.environ[env_key]
+        if os.environ.get("DATABASE_URL"):
+            app.config["SQLALCHEMY_DATABASE_URI"] = os.environ["DATABASE_URL"]
     if config_overrides:
         app.config.update(config_overrides)
 

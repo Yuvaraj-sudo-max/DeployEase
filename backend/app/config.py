@@ -4,6 +4,13 @@ from __future__ import annotations
 
 import os
 from datetime import timedelta
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+# Load .env before BaseConfig class attributes evaluate os.environ
+if "PYTEST_CURRENT_TEST" not in os.environ:
+    load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
 
 class BaseConfig:
@@ -89,6 +96,8 @@ class TestingConfig(BaseConfig):
     SQLALCHEMY_ENGINE_OPTIONS: dict = {}
     SECRET_KEY: str = "test-secret-key-for-pytest-only-32-bytes"
     DEPLOYEASE_MASTER_KEY: str = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+    ARTIFACT_S3_BUCKET: str = ""
+    AWS_DEFAULT_REGION: str = "us-east-1"
 
 
 class ProductionConfig(BaseConfig):
