@@ -155,6 +155,12 @@ def aws_accounts_page():
     return render_template("aws/accounts.html")
 
 
+@web_bp.get("/aws-login")
+@login_required
+def aws_login_page():
+    return render_template("aws/login.html")
+
+
 @web_bp.get("/costs")
 @login_required
 def cost_estimation_page():

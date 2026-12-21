@@ -75,7 +75,13 @@
     <div class="de-card mb-3">
       <h2 class="h6 fw-bold mb-3">C. Infrastructure &amp; Storage Configuration</h2>
       <div class="row g-2 mb-2">
-        <div class="col-md-4"><label class="form-label small" for="wAwsAcct">AWS Account Connection</label><select id="wAwsAcct" class="form-select form-select-sm"><option value="">Control-Plane Instance Profile</option></select></div>
+        <div class="col-md-4">
+          <div class="d-flex justify-content-between align-items-center">
+            <label class="form-label small mb-1" for="wAwsAcct">AWS Account Connection</label>
+            <a href="/aws-login" class="small text-decoration-none" style="font-size:0.75rem;">AWS Sign-In &rarr;</a>
+          </div>
+          <select id="wAwsAcct" class="form-select form-select-sm"><option value="">Control-Plane Instance Profile</option></select>
+        </div>
         <div class="col-md-4"><label class="form-label small" for="wRegion">AWS Region</label><select id="wRegion" class="form-select form-select-sm"></select></div>
         <div class="col-md-4"><label class="form-label small" for="wOs">Operating System</label><select id="wOs" class="form-select form-select-sm"></select></div>
       </div>
@@ -153,8 +159,16 @@ async function refreshCatalog(region = "ap-south-1") {
     pSel.innerHTML = Object.entries(catalogData.resource_profiles).map(([k, v]) => `<option value="${k}">${DeployEase.escapeHtml(v.label)} (${v.min_ram_gib} GiB+ RAM / ${v.default_ebs_gb} GiB EBS)</option>`).join("");
   }
   const acctSel = document.getElementById("wAwsAcct");
+  const prevAcct = acctSel.value || new URLSearchParams(window.location.search).get("account_id");
+  const accounts = acctRes.data.accounts || [];
   acctSel.innerHTML = `<option value="">Control-Plane Instance Profile</option>` +
-    acctRes.data.accounts.map(a => `<option value="${a.id}">${DeployEase.escapeHtml(a.account_name)} (${a.aws_account_id})</option>`).join("");
+    accounts.map(a => `<option value="${a.id}">${DeployEase.escapeHtml(a.account_name)} (${a.aws_account_id}) [${DeployEase.escapeHtml(a.status)}]</option>`).join("");
+  if (prevAcct) {
+    acctSel.value = prevAcct;
+  } else {
+    const preferred = accounts.find(a => a.status === "active");
+    if (preferred) acctSel.value = String(preferred.id);
+  }
 
   const iSel = document.getElementById("wInstanceType");
   const prevInst = iSel.value || "t3.micro";
@@ -242,6 +256,8 @@ document.getElementById("wUploadBtn").addEventListener("click", () => {
   if (!file) return DeployEase.toast("Select a ZIP file first.", "warning");
   const fd = new FormData();
   fd.append("file", file);
+  const selectedAcct = document.getElementById("wAwsAcct").value;
+  if (selectedAcct) fd.append("aws_account_record_id", selectedAcct);
   const xhr = new XMLHttpRequest();
   xhr.open("POST", "/api/v1/artifacts/upload", true);
   const csrf = document.querySelector('meta[name="csrf-token"]')?.getAttribute("content");
@@ -369,7 +385,8 @@ document.getElementById("wDeployBtn").addEventListener("click", async () => {
 });
 
 document.addEventListener("DOMContentLoaded", async () => {
-  await refreshCatalog("ap-south-1");
+  const qpRegion = new URLSearchParams(window.location.search).get("region") || "ap-south-1";
+  await refreshCatalog(qpRegion);
   await evaluateSummary();
 });
 </script>

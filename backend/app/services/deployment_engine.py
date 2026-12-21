@@ -28,9 +28,13 @@ from ..models.base import utcnow
 from ..utils.crypto import redact_secrets
 from . import deployment_service
 from .aws_ec2_service import AWSProvisioningError, get_instance_live_status
-from .aws_iam_service import get_boto3_session_for_account, verify_aws_account_connection
+from .aws_iam_service import (
+    get_boto3_session_for_account,
+    resolve_artifact_bucket_for_account,
+    verify_aws_account_connection,
+)
 from .aws_provisioning_service import provision_deployment_infrastructure, sync_ec2_record_action
-from .aws_s3_service import AwsS3Error, generate_presigned_download_url
+from .aws_s3_service import AwsS3Error, generate_presigned_download_url, upload_artifact_bytes
 from .aws_ssm_service import AwsSsmError, run_shell_commands
 from .env_config_service import get_decrypted_env_map, snapshot_env_for_deployment
 from .github_service import GitHubIntegrationError, get_decrypted_repo_token
@@ -508,6 +512,49 @@ def execute_deployment_pipeline(job: BackgroundJob) -> None:
         )
         presigned_url: str | None = None
         if artifact is not None:
+            if artifact.s3_bucket == "local-dev-quarantine":
+                configured_bucket = (current_app.config.get("ARTIFACT_S3_BUCKET") or "").strip()
+                target_bucket = resolve_artifact_bucket_for_account(
+                    aws_acct,
+                    configured_bucket=configured_bucket,
+                    region=deployment.region,
+                    auto_provision=bool(aws_acct),
+                )
+                if target_bucket:
+                    local_file = Path(artifact.s3_key)
+                    if not local_file.is_file():
+                        raise DeploymentEngineError(
+                            "ARTIFACT_MISSING",
+                            "Local staged ZIP artifact could not be found on disk.",
+                            404,
+                        )
+                    promoted_key = f"artifacts/user-{deployment.deployed_by}/app-{application.id}/dep-{deployment.id}-{artifact.original_filename}"
+                    upload_res = upload_artifact_bytes(
+                        session=session,
+                        bucket_name=target_bucket,
+                        key=promoted_key,
+                        data=local_file.read_bytes(),
+                        sha256_hex=artifact.sha256_checksum,
+                        region=deployment.region,
+                        retention_days=int(current_app.config.get("ARTIFACT_RETENTION_DAYS", 30)),
+                    )
+                    artifact.s3_bucket = target_bucket
+                    artifact.s3_key = promoted_key
+                    artifact.s3_version_id = upload_res.get("version_id")
+                    db.session.commit()
+                    append_deployment_log(
+                        deployment.id,
+                        f"Promoted staged ZIP artifact to private S3 bucket s3://{target_bucket}/{promoted_key}.",
+                        "INFO",
+                        "UPLOADING",
+                    )
+                elif not current_app.config.get("TESTING"):
+                    raise DeploymentEngineError(
+                        "S3_BUCKET_UNCONFIGURED",
+                        "Artifact is in local storage and no S3 bucket is configured for EC2 transfer. Connect an AWS account via AWS Sign-In or set ARTIFACT_S3_BUCKET.",
+                        400,
+                    )
+
             expires_in = int(current_app.config.get("PRESIGNED_URL_EXPIRY_SECONDS", 900))
             presigned_url = generate_presigned_download_url(
                 session=session,

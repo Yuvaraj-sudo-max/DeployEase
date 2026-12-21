@@ -23,7 +23,7 @@ from ..extensions import db
 from ..models import Application, ApplicationArtifact, AwsAccount, DeploymentTemplate
 from .application_detector import detect_application_from_zip
 from .audit_service import log_activity
-from .aws_iam_service import get_boto3_session_for_account
+from .aws_iam_service import get_boto3_session_for_account, resolve_artifact_bucket_for_account
 from .aws_s3_service import AwsS3Error, generate_presigned_download_url, upload_artifact_bytes
 
 MAX_ARCHIVE_ENTRIES = 20000
@@ -390,12 +390,18 @@ def process_zip_upload(
 
     artifact_uuid = uuid.uuid4().hex
     s3_key = f"artifacts/user-{user_id}/app-{application_id}/{artifact_uuid}-{inspection['safe_filename']}"
-    bucket_name = (current_app.config.get("ARTIFACT_S3_BUCKET") or "").strip()
+    acct = db.session.get(AwsAccount, aws_account_record_id) if aws_account_record_id else None
+    region = acct.default_region if acct else current_app.config.get("AWS_DEFAULT_REGION", "us-east-1")
+    configured_bucket = (current_app.config.get("ARTIFACT_S3_BUCKET") or "").strip()
+    bucket_name = resolve_artifact_bucket_for_account(
+        acct,
+        configured_bucket=configured_bucket,
+        region=region,
+        auto_provision=bool(acct),
+    )
     s3_version_id = None
 
     if bucket_name:
-        acct = db.session.get(AwsAccount, aws_account_record_id) if aws_account_record_id else None
-        region = acct.default_region if acct else current_app.config.get("AWS_DEFAULT_REGION", "us-east-1")
         session = get_boto3_session_for_account(acct, region=region)
         upload_res = upload_artifact_bytes(
             session=session,

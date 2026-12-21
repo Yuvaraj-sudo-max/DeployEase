@@ -6,8 +6,11 @@
 <div class="row g-3">
   <div class="col-lg-5">
     <div class="de-card">
-      <h2 class="h6 fw-bold mb-3">Connect AWS Account</h2>
-      <p class="small text-muted">Connect via IAM Instance Profile or least-privilege Cross-Account AssumeRole with External ID. Root keys and console passwords are never requested.</p>
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <h2 class="h6 fw-bold mb-0">Connect AWS Account</h2>
+        <a href="/aws-login" class="btn btn-sm btn-outline-primary"><i class="bi bi-key-fill me-1"></i> Direct Key Sign-In</a>
+      </div>
+      <p class="small text-muted">Connect via IAM Instance Profile or least-privilege Cross-Account AssumeRole with External ID, or use <a href="/aws-login">AWS Key Sign-In</a> to authenticate and auto-fetch your account details directly.</p>
       <form id="awsAcctForm">
         <div class="mb-2"><label class="form-label small" for="acctName">Connection Name *</label><input id="acctName" class="form-control form-control-sm" required placeholder="Production AWS"></div>
         <div class="row g-2 mb-2">
@@ -62,8 +65,9 @@ async function loadAccounts() {
         <td class="fw-semibold">${DeployEase.escapeHtml(a.account_name)}<div class="small text-muted">${DeployEase.escapeHtml(a.default_region)}</div></td>
         <td><code>${DeployEase.escapeHtml(a.aws_account_id)}</code></td>
         <td class="small">
-          ${DeployEase.escapeHtml(a.connection_type)}
+          ${DeployEase.escapeHtml(a.auth_method === "iam_credentials" ? "AWS Key Sign-In" : a.connection_type)}
           ${a.role_connection ? `<div>ExtID: <code>${DeployEase.escapeHtml(a.role_connection.external_id)}</code></div>` : ""}
+          ${a.credential_session ? `<div>Key: <code>${DeployEase.escapeHtml(a.credential_session.access_key_id_masked)}</code></div>` : ""}
         </td>
         <td>${DeployEase.statusBadge(a.status)}</td>
         <td class="d-flex gap-1">

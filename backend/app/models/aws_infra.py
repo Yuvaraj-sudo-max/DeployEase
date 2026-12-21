@@ -37,6 +37,45 @@ class AwsAccount(db.Model):
     role_connections = db.relationship(
         "AwsRoleConnection", back_populates="aws_account", lazy="dynamic"
     )
+    credential_session = db.relationship(
+        "AwsCredentialSession",
+        back_populates="aws_account",
+        uselist=False,
+        cascade="all, delete-orphan",
+    )
+
+
+class AwsCredentialSession(db.Model):
+    """Fernet-encrypted AWS IAM credential sign-in session with discovered metadata."""
+
+    __tablename__ = "aws_credential_sessions"
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    aws_account_record_id = db.Column(
+        db.Integer,
+        db.ForeignKey("aws_accounts.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    access_key_id_masked = db.Column(db.String(32), nullable=False)
+    encrypted_access_key_id = db.Column(db.Text, nullable=False)
+    encrypted_secret_access_key = db.Column(db.Text, nullable=False)
+    encrypted_session_token = db.Column(db.Text, nullable=True)
+    caller_arn = db.Column(db.String(255), nullable=True)
+    caller_user_id = db.Column(db.String(128), nullable=True)
+    principal_type = db.Column(db.String(32), nullable=False, default="iam_user")
+    artifact_s3_bucket = db.Column(db.String(128), nullable=True)
+    discovered_regions_json = db.Column(db.JSON, nullable=True)
+    discovered_buckets_json = db.Column(db.JSON, nullable=True)
+    discovered_ec2_summary_json = db.Column(db.JSON, nullable=True)
+    verified_permissions_json = db.Column(db.JSON, nullable=True)
+    is_active = db.Column(db.Boolean, nullable=False, default=True, index=True)
+    last_fetched_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    updated_at = db.Column(db.DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+
+    aws_account = db.relationship("AwsAccount", back_populates="credential_session")
 
 
 class AwsRoleConnection(db.Model):

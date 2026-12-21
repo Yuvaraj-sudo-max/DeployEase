@@ -9,6 +9,7 @@ from .application import (
 from .aws_infra import (
     ApplicationArtifact,
     AwsAccount,
+    AwsCredentialSession,
     AwsRoleConnection,
     CostEstimate,
     DeploymentConfiguration,
@@ -45,6 +46,7 @@ __all__ = [
     "ApplicationArtifact",
     "ApplicationPermission",
     "AwsAccount",
+    "AwsCredentialSession",
     "AwsRoleConnection",
     "BackgroundJob",
     "CostEstimate",

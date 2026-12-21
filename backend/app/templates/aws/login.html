@@ -1,0 +1,417 @@
+{% extends "layouts/base.html" %}
+{% block title %}AWS Sign-In &amp; Direct Connect{% endblock %}
+{% block page_heading %}AWS Account Sign-In — Direct Credentials &amp; Live Discovery{% endblock %}
+
+{% block content %}
+<div class="alert alert-info d-flex justify-content-between align-items-center flex-wrap gap-2 py-2 small mb-3">
+  <div>
+    <i class="bi bi-shield-lock-fill me-1"></i>
+    Sign in directly with an IAM Access Key &amp; Secret Key (or temporary STS session). DeployEase verifies your identity live via AWS STS, auto-fetches your Account ID, regions, and S3 buckets, and encrypts stored keys with Fernet AES-128-CBC + HMAC.
+  </div>
+  <div id="envStatusBadge" class="badge text-bg-secondary">Checking environment...</div>
+</div>
+
+<div class="row g-3 mb-3">
+  <!-- Left: Sign-In Card -->
+  <div class="col-lg-5">
+    <div class="de-card h-100">
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <h2 class="h6 fw-bold mb-0"><i class="bi bi-key-fill text-primary me-1"></i> Sign In to AWS</h2>
+        <a href="/aws-accounts" class="small text-decoration-none">IAM Role Setup &rarr;</a>
+      </div>
+
+      <form id="awsLoginForm" autocomplete="off">
+        <div class="mb-2">
+          <label class="form-label small fw-semibold" for="awsAccessKeyId">AWS Access Key ID *</label>
+          <input id="awsAccessKeyId" class="form-control form-control-sm font-monospace" required
+                 placeholder="AKIA... or ASIA..." autocomplete="off" spellcheck="false">
+        </div>
+
+        <div class="mb-2">
+          <label class="form-label small fw-semibold" for="awsSecretKey">AWS Secret Access Key *</label>
+          <div class="input-group input-group-sm">
+            <input id="awsSecretKey" type="password" class="form-control font-monospace" required
+                   placeholder="Enter secret access key" autocomplete="new-password" spellcheck="false">
+            <button id="toggleSecretBtn" class="btn btn-outline-secondary" type="button" title="Show/Hide Secret Key">
+              <i class="bi bi-eye"></i>
+            </button>
+          </div>
+          <div class="form-text" style="font-size:0.74rem;">Masked immediately after sign-in and never displayed again or logged.</div>
+        </div>
+
+        <div class="mb-2">
+          <a class="small text-decoration-none" data-bs-toggle="collapse" href="#stsTokenCollapse" role="button">
+            <i class="bi bi-plus-circle"></i> Add Temporary STS Session Token (optional)
+          </a>
+          <div class="collapse mt-1" id="stsTokenCollapse">
+            <textarea id="awsSessionToken" rows="2" class="form-control form-control-sm font-monospace"
+                      placeholder="Optional AWS_SESSION_TOKEN for ASIA... temporary credentials"></textarea>
+          </div>
+        </div>
+
+        <div class="row g-2 mb-2">
+          <div class="col-md-6">
+            <label class="form-label small" for="awsDefaultRegion">Default AWS Region</label>
+            <select id="awsDefaultRegion" class="form-select form-select-sm">
+              <option value="ap-south-1">ap-south-1 (Mumbai)</option>
+              <option value="ap-south-2">ap-south-2 (Hyderabad)</option>
+              <option value="ap-southeast-1">ap-southeast-1 (Singapore)</option>
+              <option value="us-east-1" selected>us-east-1 (N. Virginia)</option>
+              <option value="us-east-2">us-east-2 (Ohio)</option>
+              <option value="us-west-2">us-west-2 (Oregon)</option>
+              <option value="eu-west-1">eu-west-1 (Ireland)</option>
+              <option value="eu-central-1">eu-central-1 (Frankfurt)</option>
+            </select>
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small" for="awsLabel">Connection Label (optional)</label>
+            <input id="awsLabel" class="form-control form-control-sm" placeholder="Auto-filled from IAM identity">
+          </div>
+        </div>
+
+        <div class="mb-2">
+          <label class="form-label small" for="awsS3Bucket">Private S3 Artifact Bucket (optional)</label>
+          <input id="awsS3Bucket" class="form-control form-control-sm font-monospace"
+                 placeholder="Leave blank to auto-detect or create private bucket">
+        </div>
+
+        <div class="form-check mb-2">
+          <input class="form-check-input" type="checkbox" id="awsAutoCreateBucket" checked>
+          <label class="form-check-label small" for="awsAutoCreateBucket">
+            Auto-create encrypted private S3 artifact bucket if none exists
+          </label>
+        </div>
+
+        <div class="row g-2 mb-3">
+          <div class="col-6">
+            <label class="form-label small" for="loginMaxInst">Max Instances</label>
+            <input id="loginMaxInst" type="number" class="form-control form-control-sm" value="10" min="1" max="200">
+          </div>
+          <div class="col-6">
+            <label class="form-label small" for="loginSpendLimit">Spend Limit (USD/mo)</label>
+            <input id="loginSpendLimit" type="number" class="form-control form-control-sm" value="250" min="1">
+          </div>
+        </div>
+
+        <button id="awsSignInBtn" type="submit" class="btn btn-primary w-100 fw-semibold">
+          <i class="bi bi-cloud-check-fill me-1"></i> Sign In &amp; Fetch AWS Details
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Right: Fetched Live AWS Profile & Snapshot -->
+  <div class="col-lg-7">
+    <div class="de-card h-100">
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <h2 class="h6 fw-bold mb-0"><i class="bi bi-radar text-primary me-1"></i> Fetched AWS Account Profile</h2>
+        <div id="snapshotActions" class="d-none d-flex gap-2">
+          <button id="refreshSnapBtn" type="button" class="btn btn-sm btn-outline-primary">
+            <i class="bi bi-arrow-clockwise"></i> Re-Fetch Live
+          </button>
+          <a id="deployWithAcctBtn" href="/deploy/new" class="btn btn-sm btn-success">
+            <i class="bi bi-rocket-takeoff-fill"></i> Deploy App &rarr;
+          </a>
+        </div>
+      </div>
+
+      <div id="snapshotEmpty" class="text-center text-muted py-5">
+        <i class="bi bi-cloud-slash fs-1 d-block mb-2 opacity-50"></i>
+        <div class="fw-semibold">No Active AWS Sign-In Selected</div>
+        <div class="small">Enter your AWS Access Key &amp; Secret Key on the left, or select an active session below to view fetched Account ID, IAM ARN, regions, S3 buckets, and EC2 inventory.</div>
+      </div>
+
+      <div id="snapshotBody" class="d-none">
+        <div id="rootWarningAlert" class="alert alert-warning py-2 small d-none">
+          <i class="bi bi-exclamation-triangle-fill me-1"></i>
+          <strong>Security Notice:</strong> Connected using AWS Root credentials. For production workloads, switch to a least-privilege IAM user or Cross-Account AssumeRole.
+        </div>
+
+        <div class="row g-2 mb-3">
+          <div class="col-md-4">
+            <div class="border rounded p-2">
+              <div class="small text-muted">AWS Account ID</div>
+              <div id="snapAccountId" class="fw-bold font-monospace"></div>
+            </div>
+          </div>
+          <div class="col-md-4">
+            <div class="border rounded p-2">
+              <div class="small text-muted">Stored Key (Masked)</div>
+              <div id="snapKeyMasked" class="fw-bold font-monospace"></div>
+            </div>
+          </div>
+          <div class="col-md-4">
+            <div class="border rounded p-2">
+              <div class="small text-muted">Principal Type</div>
+              <div id="snapPrincipal" class="fw-bold text-uppercase"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="border rounded p-2 mb-3">
+          <div class="small text-muted">IAM Caller ARN</div>
+          <div id="snapArn" class="small font-monospace text-break"></div>
+        </div>
+
+        <div class="mb-3">
+          <div class="small fw-semibold mb-1">Verified AWS Permissions</div>
+          <div id="snapPerms" class="d-flex flex-wrap gap-1"></div>
+        </div>
+
+        <div class="row g-2 mb-3">
+          <div class="col-md-6">
+            <div class="border rounded p-2 h-100">
+              <div class="small fw-semibold mb-1">EC2 Inventory (<span id="snapRegionLabel"></span>)</div>
+              <div id="snapEc2Summary" class="small"></div>
+            </div>
+          </div>
+          <div class="col-md-6">
+            <div class="border rounded p-2 h-100">
+              <div class="small fw-semibold mb-1">Artifact S3 Bucket</div>
+              <div id="snapArtifactBucket" class="small font-monospace"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="mb-2">
+          <div class="small fw-semibold mb-1">Discovered S3 Buckets (<span id="snapBucketCount">0</span>)</div>
+          <div id="snapBuckets" class="d-flex flex-wrap gap-1" style="max-height:95px;overflow:auto;"></div>
+        </div>
+
+        <div>
+          <div class="small fw-semibold mb-1">Enabled AWS Regions (<span id="snapRegionCount">0</span>)</div>
+          <div id="snapRegions" class="d-flex flex-wrap gap-1" style="max-height:80px;overflow:auto;"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Bottom: Saved AWS Sessions Table -->
+<div class="de-card">
+  <div class="d-flex justify-content-between align-items-center mb-2">
+    <h2 class="h6 fw-bold mb-0">Connected AWS Sessions</h2>
+    <span class="small text-muted">Credentials stay encrypted at rest; only masked key prefixes are shown.</span>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead>
+        <tr>
+          <th>Connection</th>
+          <th>Account ID</th>
+          <th>Key / Auth Mode</th>
+          <th>S3 Artifact Bucket</th>
+          <th>Last Fetched</th>
+          <th>Status</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody id="sessionsTableBody"></tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let selectedAccountId = null;
+
+function renderSnapshot(acct, snapshotOverride = null) {
+  const cs = acct.credential_session || {};
+  const snap = snapshotOverride || {
+    account_id: acct.aws_account_id,
+    arn: cs.caller_arn || "—",
+    principal_type: cs.principal_type || acct.auth_method || "iam_user",
+    region: acct.default_region,
+    verified_permissions: cs.verified_permissions || (acct.role_connection && acct.role_connection.verified_permissions) || {},
+    ec2_summary: cs.ec2_summary || { total: 0, running: 0, stopped: 0, sample_ids: [] },
+    buckets: cs.discovered_buckets || [],
+    regions: cs.discovered_regions || [],
+    resolved_artifact_bucket: cs.artifact_s3_bucket || null
+  };
+
+  selectedAccountId = acct.id;
+  document.getElementById("snapshotEmpty").classList.add("d-none");
+  document.getElementById("snapshotBody").classList.remove("d-none");
+  document.getElementById("snapshotActions").classList.remove("d-none");
+  document.getElementById("deployWithAcctBtn").href = `/deploy/new?account_id=${acct.id}&region=${encodeURIComponent(acct.default_region)}`;
+
+  document.getElementById("rootWarningAlert").classList.toggle("d-none", snap.principal_type !== "root");
+  document.getElementById("snapAccountId").textContent = snap.account_id || acct.aws_account_id;
+  document.getElementById("snapKeyMasked").textContent = cs.access_key_id_masked || "IAM Role / Env";
+  document.getElementById("snapPrincipal").textContent = (snap.principal_type || "iam").replace("_", " ");
+  document.getElementById("snapArn").textContent = snap.arn || "—";
+  document.getElementById("snapRegionLabel").textContent = snap.region || acct.default_region;
+
+  const permLabels = {
+    sts: "STS Identity",
+    ec2_describe: "EC2 API",
+    s3_list: "S3 Buckets",
+    ssm_describe: "SSM Remote",
+    cloudwatch_read: "CloudWatch"
+  };
+  const perms = snap.verified_permissions || {};
+  document.getElementById("snapPerms").innerHTML = Object.entries(permLabels).map(([k, lbl]) => {
+    const ok = Boolean(perms[k]);
+    return `<span class="badge ${ok ? "text-bg-success" : "text-bg-secondary opacity-75"}">
+      <i class="bi ${ok ? "bi-check-circle-fill" : "bi-dash-circle"} me-1"></i>${lbl}
+    </span>`;
+  }).join("");
+
+  const ec2 = snap.ec2_summary || {};
+  const sampleHtml = (ec2.sample_ids || []).length
+    ? `<div class="text-muted mt-1" style="font-size:0.75rem;">IDs: ${ec2.sample_ids.map(id => `<code>${DeployEase.escapeHtml(id)}</code>`).join(", ")}</div>`
+    : "";
+  document.getElementById("snapEc2Summary").innerHTML =
+    `Total: <strong>${ec2.total || 0}</strong> &middot; Running: <strong class="text-success">${ec2.running || 0}</strong> &middot; Stopped: <strong class="text-secondary">${ec2.stopped || 0}</strong>${sampleHtml}`;
+
+  const bucket = snap.resolved_artifact_bucket || cs.artifact_s3_bucket;
+  document.getElementById("snapArtifactBucket").innerHTML = bucket
+    ? `<span class="text-success fw-semibold"><i class="bi bi-bucket-fill me-1"></i>${DeployEase.escapeHtml(bucket)}</span>`
+    : `<span class="text-muted">Uses platform ARTIFACT_S3_BUCKET or auto-creates on deploy</span>`;
+
+  const buckets = snap.buckets || [];
+  document.getElementById("snapBucketCount").textContent = buckets.length;
+  document.getElementById("snapBuckets").innerHTML = buckets.length
+    ? buckets.map(b => `<span class="badge ${b === bucket ? "text-bg-primary" : "text-bg-light border"}">${DeployEase.escapeHtml(b)}</span>`).join("")
+    : `<span class="small text-muted">No S3 buckets returned</span>`;
+
+  const regions = snap.regions || [];
+  document.getElementById("snapRegionCount").textContent = regions.length;
+  document.getElementById("snapRegions").innerHTML = regions.length
+    ? regions.map(r => `<span class="badge ${r === acct.default_region ? "text-bg-info" : "text-bg-light border"}">${DeployEase.escapeHtml(r)}</span>`).join("")
+    : `<span class="small text-muted">No region list fetched</span>`;
+}
+
+async function loadSessions(autoSelectId = null) {
+  try {
+    const [acctRes, envRes] = await Promise.all([
+      DeployEase.api("/api/v1/aws-accounts"),
+      DeployEase.api("/api/v1/aws-accounts/active-env")
+    ]);
+
+    const env = envRes.data;
+    const envBadge = document.getElementById("envStatusBadge");
+    if (env.env_credentials_present) {
+      envBadge.className = "badge text-bg-success";
+      envBadge.textContent = `.env Key Active: ${env.env_access_key_masked} (${env.default_region})`;
+    } else {
+      envBadge.className = "badge text-bg-secondary";
+      envBadge.textContent = `Env Default Region: ${env.default_region}`;
+    }
+
+    const accounts = acctRes.data.accounts || [];
+    const tbody = document.getElementById("sessionsTableBody");
+    tbody.innerHTML = accounts.length ? accounts.map(a => {
+      const cs = a.credential_session;
+      const modeBadge = cs
+        ? `<span class="badge text-bg-primary">Key Sign-In</span> <code>${DeployEase.escapeHtml(cs.access_key_id_masked)}</code>`
+        : `<span class="badge text-bg-light border">${DeployEase.escapeHtml(a.connection_type)}</span>`;
+      return `<tr>
+        <td class="fw-semibold">${DeployEase.escapeHtml(a.account_name)}<div class="small text-muted">${DeployEase.escapeHtml(a.default_region)}</div></td>
+        <td><code>${DeployEase.escapeHtml(a.aws_account_id)}</code></td>
+        <td class="small">${modeBadge}</td>
+        <td class="small font-monospace">${cs && cs.artifact_s3_bucket ? DeployEase.escapeHtml(cs.artifact_s3_bucket) : "<span class='text-muted'>—</span>"}</td>
+        <td class="small text-muted">${a.last_verified_at ? new Date(a.last_verified_at).toLocaleString() : "Never"}</td>
+        <td>${DeployEase.statusBadge(a.status)}</td>
+        <td class="d-flex flex-wrap gap-1">
+          <button class="btn btn-sm btn-outline-primary inspect-acct" data-id="${a.id}" title="View & Re-Fetch">Fetch</button>
+          <a class="btn btn-sm btn-outline-success" href="/deploy/new?account_id=${a.id}&region=${encodeURIComponent(a.default_region)}" title="Deploy">Deploy</a>
+          ${cs ? `<button class="btn btn-sm btn-outline-warning signout-acct" data-id="${a.id}" title="Sign Out">Sign Out</button>` : ""}
+        </td>
+      </tr>`;
+    }).join("") : `<tr><td colspan="7" class="text-center text-muted py-4">No AWS accounts signed in yet. Use the sign-in panel above to connect your AWS account.</td></tr>`;
+
+    const acctMap = new Map(accounts.map(a => [String(a.id), a]));
+    if (autoSelectId && acctMap.has(String(autoSelectId))) {
+      renderSnapshot(acctMap.get(String(autoSelectId)));
+    } else if (!selectedAccountId) {
+      const activeKeyAcct = accounts.find(a => a.status === "active" && a.credential_session) || accounts.find(a => a.status === "active");
+      if (activeKeyAcct) renderSnapshot(activeKeyAcct);
+    } else if (acctMap.has(String(selectedAccountId))) {
+      renderSnapshot(acctMap.get(String(selectedAccountId)));
+    }
+
+    document.querySelectorAll(".inspect-acct").forEach(btn => btn.addEventListener("click", async () => {
+      try {
+        btn.disabled = true;
+        const r = await DeployEase.api(`/api/v1/aws-accounts/${btn.dataset.id}/fetch`, { method: "POST" });
+        DeployEase.toast("Fetched live AWS account details via STS!", "success");
+        renderSnapshot(r.data.account, r.data.snapshot);
+        loadSessions(r.data.account.id);
+      } catch (err) {
+        DeployEase.toast(err.message, "error");
+      } finally { btn.disabled = false; }
+    }));
+
+    document.querySelectorAll(".signout-acct").forEach(btn => btn.addEventListener("click", async () => {
+      if (!confirm("Sign out and remove encrypted AWS keys for this session?")) return;
+      try {
+        await DeployEase.api(`/api/v1/aws-accounts/${btn.dataset.id}/logout`, { method: "POST" });
+        DeployEase.toast("Signed out of AWS session.", "info");
+        if (String(selectedAccountId) === String(btn.dataset.id)) {
+          selectedAccountId = null;
+          document.getElementById("snapshotBody").classList.add("d-none");
+          document.getElementById("snapshotActions").classList.add("d-none");
+          document.getElementById("snapshotEmpty").classList.remove("d-none");
+        }
+        loadSessions();
+      } catch (err) { DeployEase.toast(err.message, "error"); }
+    }));
+  } catch (err) { DeployEase.toast(err.message, "error"); }
+}
+
+document.getElementById("toggleSecretBtn").addEventListener("click", () => {
+  const inp = document.getElementById("awsSecretKey");
+  const isPwd = inp.type === "password";
+  inp.type = isPwd ? "text" : "password";
+  document.getElementById("toggleSecretBtn").innerHTML = `<i class="bi ${isPwd ? "bi-eye-slash" : "bi-eye"}"></i>`;
+});
+
+document.getElementById("refreshSnapBtn").addEventListener("click", async () => {
+  if (!selectedAccountId) return;
+  try {
+    const r = await DeployEase.api(`/api/v1/aws-accounts/${selectedAccountId}/fetch`, { method: "POST" });
+    DeployEase.toast("Live AWS snapshot updated!", "success");
+    renderSnapshot(r.data.account, r.data.snapshot);
+    loadSessions(r.data.account.id);
+  } catch (err) { DeployEase.toast(err.message, "error"); }
+});
+
+document.getElementById("awsLoginForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const btn = document.getElementById("awsSignInBtn");
+  const origHtml = btn.innerHTML;
+  btn.disabled = true;
+  btn.innerHTML = `<span class="spinner-border spinner-border-sm me-1"></span> Verifying STS &amp; Fetching AWS Data...`;
+  try {
+    const res = await DeployEase.api("/api/v1/aws-accounts/login", {
+      method: "POST",
+      body: {
+        access_key_id: document.getElementById("awsAccessKeyId").value.trim(),
+        secret_access_key: document.getElementById("awsSecretKey").value.trim(),
+        session_token: document.getElementById("awsSessionToken").value.trim() || null,
+        default_region: document.getElementById("awsDefaultRegion").value,
+        account_name: document.getElementById("awsLabel").value.trim() || null,
+        artifact_s3_bucket: document.getElementById("awsS3Bucket").value.trim() || null,
+        auto_create_s3_bucket: document.getElementById("awsAutoCreateBucket").checked,
+        max_instances: Number(document.getElementById("loginMaxInst").value || 10),
+        monthly_spending_limit_usd: Number(document.getElementById("loginSpendLimit").value || 250)
+      }
+    });
+    document.getElementById("awsSecretKey").value = "";
+    document.getElementById("awsSessionToken").value = "";
+    DeployEase.toast(`Connected AWS Account ${res.data.snapshot.account_id}!`, "success");
+    renderSnapshot(res.data.account, res.data.snapshot);
+    await loadSessions(res.data.account.id);
+  } catch (err) {
+    DeployEase.toast(err.message, "error");
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = origHtml;
+  }
+});
+
+document.addEventListener("DOMContentLoaded", () => loadSessions());
+</script>
+{% endblock %}
