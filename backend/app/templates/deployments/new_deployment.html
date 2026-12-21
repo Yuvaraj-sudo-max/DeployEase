@@ -291,7 +291,10 @@ document.getElementById("wUploadBtn").addEventListener("click", () => {
       const pruneNote = stats.pruned_entry_count > 0
         ? ` · Auto-cleaned ${stats.pruned_entry_count} entries from ${(stats.pruned_folders || []).join(", ")}`
         : "";
-      document.getElementById("wUploadInfo").innerHTML = `<span class="text-success fw-semibold">Uploaded ${DeployEase.escapeHtml(art.original_filename)} (${(art.file_size_bytes/1024).toFixed(1)} KB, ${stats.source_file_count || details.entry_count || 0} source files${DeployEase.escapeHtml(pruneNote)}) — Clean &amp; Valid</span>`;
+      const s3WarnHtml = details.s3_warning
+        ? `<div class="alert alert-warning py-1 px-2 mt-1 mb-0 small"><i class="bi bi-exclamation-triangle-fill me-1"></i>Staged locally: ${DeployEase.escapeHtml(details.s3_warning)}. Attach S3/EC2 permissions to your AWS IAM user before deploying.</div>`
+        : "";
+      document.getElementById("wUploadInfo").innerHTML = `<span class="text-success fw-semibold">Uploaded ${DeployEase.escapeHtml(art.original_filename)} (${(art.file_size_bytes/1024).toFixed(1)} KB, ${stats.source_file_count || details.entry_count || 0} source files${DeployEase.escapeHtml(pruneNote)}) — Clean &amp; Valid</span>${s3WarnHtml}`;
       if (det.detected_type) {
         document.getElementById("wAppType").value = det.detected_type;
         document.getElementById("wWebServer").value = det.suggested_web_server || "nginx";

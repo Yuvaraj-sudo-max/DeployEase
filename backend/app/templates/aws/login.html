@@ -127,6 +127,11 @@
           <strong>Security Notice:</strong> Connected using AWS Root credentials. For production workloads, switch to a least-privilege IAM user or Cross-Account AssumeRole.
         </div>
 
+        <div id="iamPermWarningAlert" class="alert alert-danger py-2 small d-none">
+          <i class="bi bi-shield-exclamation me-1"></i>
+          <strong>Missing AWS Permissions:</strong> Your credentials signed in via STS, but AWS denied access to <span id="missingPermsList" class="fw-semibold"></span> (possibly missing IAM policies or an explicit deny / SCP / key quarantine). Attach EC2, S3, and SSM permissions in AWS IAM Console, then click <strong>Re-Fetch Live</strong>.
+        </div>
+
         <div class="row g-2 mb-3">
           <div class="col-md-4">
             <div class="border rounded p-2">
@@ -251,6 +256,9 @@ function renderSnapshot(acct, snapshotOverride = null) {
     cloudwatch_read: "CloudWatch"
   };
   const perms = snap.verified_permissions || {};
+  const missing = Object.entries(permLabels).filter(([k]) => !perms[k]).map(([, lbl]) => lbl);
+  document.getElementById("iamPermWarningAlert").classList.toggle("d-none", !missing.length);
+  document.getElementById("missingPermsList").textContent = missing.join(", ");
   document.getElementById("snapPerms").innerHTML = Object.entries(permLabels).map(([k, lbl]) => {
     const ok = Boolean(perms[k]);
     return `<span class="badge ${ok ? "text-bg-success" : "text-bg-secondary opacity-75"}">

@@ -393,44 +393,56 @@ def process_zip_upload(
     acct = db.session.get(AwsAccount, aws_account_record_id) if aws_account_record_id else None
     region = acct.default_region if acct else current_app.config.get("AWS_DEFAULT_REGION", "us-east-1")
     configured_bucket = (current_app.config.get("ARTIFACT_S3_BUCKET") or "").strip()
-    bucket_name = resolve_artifact_bucket_for_account(
-        acct,
-        configured_bucket=configured_bucket,
-        region=region,
-        auto_provision=bool(acct),
-    )
-    s3_version_id = None
-
-    if bucket_name:
-        session = get_boto3_session_for_account(acct, region=region)
-        upload_res = upload_artifact_bytes(
-            session=session,
-            bucket_name=bucket_name,
-            key=s3_key,
-            data=cleaned_bytes,
-            sha256_hex=inspection["sha256"],
-            region=region,
-            retention_days=int(current_app.config.get("ARTIFACT_RETENTION_DAYS", 30)),
-        )
-        s3_version_id = upload_res.get("version_id")
-    elif (
+    is_dev_fallback = bool(
         current_app.config.get("TESTING")
         or current_app.config.get("DEBUG")
         or current_app.config.get("FLASK_ENV") == "development"
-    ):
-        # Local offline development storage when no S3 bucket is configured
-        local_dir = Path(current_app.instance_path) / "artifacts" / f"app-{application_id}"
-        local_dir.mkdir(parents=True, exist_ok=True)
-        local_path = local_dir / f"{artifact_uuid}-{inspection['safe_filename']}"
-        local_path.write_bytes(cleaned_bytes)
-        bucket_name = "local-dev-quarantine"
-        s3_key = str(local_path)
-    else:
-        raise AwsS3Error(
-            "S3_BUCKET_UNCONFIGURED",
-            "ARTIFACT_S3_BUCKET must be configured in production.",
-            500,
+    )
+    s3_version_id = None
+    s3_warning: str | None = None
+    bucket_name = ""
+    uploaded_to_s3 = False
+
+    try:
+        bucket_name = resolve_artifact_bucket_for_account(
+            acct,
+            configured_bucket=configured_bucket,
+            region=region,
+            auto_provision=bool(acct),
         )
+        if bucket_name:
+            session = get_boto3_session_for_account(acct, region=region)
+            upload_res = upload_artifact_bytes(
+                session=session,
+                bucket_name=bucket_name,
+                key=s3_key,
+                data=cleaned_bytes,
+                sha256_hex=inspection["sha256"],
+                region=region,
+                retention_days=int(current_app.config.get("ARTIFACT_RETENTION_DAYS", 30)),
+            )
+            s3_version_id = upload_res.get("version_id")
+            uploaded_to_s3 = True
+    except AwsS3Error as exc:
+        if not is_dev_fallback:
+            raise
+        s3_warning = exc.message
+
+    if not uploaded_to_s3:
+        if is_dev_fallback:
+            # Local offline/restricted-IAM development fallback when S3 upload is unavailable
+            local_dir = Path(current_app.instance_path) / "artifacts" / f"app-{application_id}"
+            local_dir.mkdir(parents=True, exist_ok=True)
+            local_path = local_dir / f"{artifact_uuid}-{inspection['safe_filename']}"
+            local_path.write_bytes(cleaned_bytes)
+            bucket_name = "local-dev-quarantine"
+            s3_key = str(local_path)
+        else:
+            raise AwsS3Error(
+                "S3_BUCKET_UNCONFIGURED",
+                "ARTIFACT_S3_BUCKET must be configured in production.",
+                500,
+            )
 
     file_stats = {
         "raw_entry_count": inspection["raw_entry_count"],
@@ -459,6 +471,7 @@ def process_zip_upload(
             "file_stats": file_stats,
             "pipeline_stages": pipeline_stages,
             "detection": detection,
+            "s3_warning": s3_warning,
         },
         uploaded_by=user_id,
     )

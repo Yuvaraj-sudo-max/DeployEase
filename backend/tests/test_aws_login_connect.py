@@ -129,3 +129,53 @@ def test_aws_login_fetch_encrypt_upload_and_signout(app, client, make_user):
     assert logout_res.status_code == 200
     assert logout_res.get_json()["data"]["account"]["status"] == "disabled"
     assert logout_res.get_json()["data"]["account"]["credential_session"] is None
+
+
+def test_upload_s3_access_denied_falls_back_in_dev_and_blocks_in_prod(app, client, make_user):
+    from unittest.mock import patch
+    from app.services.aws_s3_service import AwsS3Error
+
+    user = make_user(email="s3fallback@example.com")
+    _login(client, user.email)
+
+    prev_env = app.config.get("FLASK_ENV")
+    prev_dbg = app.config.get("DEBUG")
+    prev_tst = app.config.get("TESTING")
+    prev_bkt = app.config.get("ARTIFACT_S3_BUCKET")
+    try:
+        app.config["FLASK_ENV"] = "development"
+        app.config["DEBUG"] = False
+        app.config["TESTING"] = False
+        app.config["ARTIFACT_S3_BUCKET"] = "denied-bucket-name"
+
+        with patch(
+            "app.services.upload_service.upload_artifact_bytes",
+            side_effect=AwsS3Error("S3_BUCKET_ERROR", "S3 bucket setup failed: AccessDenied", 502),
+        ):
+            dev_res = client.post(
+                "/api/v1/artifacts/upload",
+                data={"file": (io.BytesIO(_sample_static_zip()), "denied-dev.zip")},
+                content_type="multipart/form-data",
+            )
+        assert dev_res.status_code == 201
+        art = dev_res.get_json()["data"]["artifact"]
+        assert art["s3_bucket"] == "local-dev-quarantine"
+        assert "AccessDenied" in art["detection_details"]["s3_warning"]
+
+        app.config["FLASK_ENV"] = "production"
+        with patch(
+            "app.services.upload_service.upload_artifact_bytes",
+            side_effect=AwsS3Error("S3_BUCKET_ERROR", "S3 bucket setup failed: AccessDenied", 502),
+        ):
+            prod_res = client.post(
+                "/api/v1/artifacts/upload",
+                data={"file": (io.BytesIO(_sample_static_zip()), "denied-prod.zip")},
+                content_type="multipart/form-data",
+            )
+        assert prod_res.status_code == 502
+        assert prod_res.get_json()["error"]["code"] == "S3_BUCKET_ERROR"
+    finally:
+        app.config["FLASK_ENV"] = prev_env
+        app.config["DEBUG"] = prev_dbg
+        app.config["TESTING"] = prev_tst
+        app.config["ARTIFACT_S3_BUCKET"] = prev_bkt

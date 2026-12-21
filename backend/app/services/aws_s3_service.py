@@ -26,6 +26,7 @@ def ensure_private_bucket(
 ) -> None:
     """Create S3 bucket if missing and enforce private access, SSE, versioning, and retention."""
     s3 = session.client("s3", region_name=region)
+    created_new = False
     try:
         try:
             s3.head_bucket(Bucket=bucket_name)
@@ -39,46 +40,53 @@ def ensure_private_bucket(
                         Bucket=bucket_name,
                         CreateBucketConfiguration={"LocationConstraint": region},
                     )
+                created_new = True
             else:
                 raise
 
-        s3.put_public_access_block(
-            Bucket=bucket_name,
-            PublicAccessBlockConfiguration={
-                "BlockPublicAcls": True,
-                "IgnorePublicAcls": True,
-                "BlockPublicPolicy": True,
-                "RestrictPublicBuckets": True,
-            },
-        )
-        s3.put_bucket_encryption(
-            Bucket=bucket_name,
-            ServerSideEncryptionConfiguration={
-                "Rules": [
-                    {
-                        "ApplyServerSideEncryptionByDefault": {"SSEAlgorithm": "AES256"},
-                        "BucketKeyEnabled": True,
-                    }
-                ]
-            },
-        )
-        s3.put_bucket_versioning(
-            Bucket=bucket_name,
-            VersioningConfiguration={"Status": "Enabled"},
-        )
-        s3.put_bucket_lifecycle_configuration(
-            Bucket=bucket_name,
-            LifecycleConfiguration={
-                "Rules": [
-                    {
-                        "ID": "DeployEaseArtifactRetention",
-                        "Filter": {"Prefix": "artifacts/"},
-                        "Status": "Enabled",
-                        "Expiration": {"Days": max(1, retention_days)},
-                    }
-                ]
-            },
-        )
+        try:
+            s3.put_public_access_block(
+                Bucket=bucket_name,
+                PublicAccessBlockConfiguration={
+                    "BlockPublicAcls": True,
+                    "IgnorePublicAcls": True,
+                    "BlockPublicPolicy": True,
+                    "RestrictPublicBuckets": True,
+                },
+            )
+            s3.put_bucket_encryption(
+                Bucket=bucket_name,
+                ServerSideEncryptionConfiguration={
+                    "Rules": [
+                        {
+                            "ApplyServerSideEncryptionByDefault": {"SSEAlgorithm": "AES256"},
+                            "BucketKeyEnabled": True,
+                        }
+                    ]
+                },
+            )
+            s3.put_bucket_versioning(
+                Bucket=bucket_name,
+                VersioningConfiguration={"Status": "Enabled"},
+            )
+            s3.put_bucket_lifecycle_configuration(
+                Bucket=bucket_name,
+                LifecycleConfiguration={
+                    "Rules": [
+                        {
+                            "ID": "DeployEaseArtifactRetention",
+                            "Filter": {"Prefix": "artifacts/"},
+                            "Status": "Enabled",
+                            "Expiration": {"Days": max(1, retention_days)},
+                        }
+                    ]
+                },
+            )
+        except ClientError as harden_exc:
+            harden_code = str(harden_exc.response.get("Error", {}).get("Code", ""))
+            # Pre-existing buckets managed by least-privilege roles may allow PutObject/GetObject without PutBucket*
+            if created_new or "AccessDenied" not in harden_code:
+                raise
     except (ClientError, BotoCoreError) as exc:
         raise AwsS3Error("S3_BUCKET_ERROR", f"S3 bucket setup failed: {exc}", 502) from exc
 
