@@ -28,10 +28,14 @@
             <input type="file" id="wZipFile" class="form-control" accept=".zip" aria-label="Upload ZIP Archive">
             <button type="button" id="wUploadBtn" class="btn btn-outline-primary">Upload &amp; Detect</button>
           </div>
+          <div class="mt-2">
+            <label class="form-label small text-muted mb-1" for="wExistingArtifact">Or choose an already uploaded ZIP artifact</label>
+            <select id="wExistingArtifact" class="form-select form-select-sm"><option value="">-- Select previously uploaded ZIP (if any) --</option></select>
+          </div>
           <div class="progress mt-2 d-none" id="wProgWrap" style="height:16px">
             <div id="wProgBar" class="progress-bar" style="width:0%">0%</div>
           </div>
-          <div id="wUploadInfo" class="small text-muted mt-1">Supported: .zip archive (scanned for path traversal, symlinks, zip bombs &amp; malware).</div>
+          <div id="wUploadInfo" class="small text-muted mt-1">Supported: .zip archive (choose a file or pick an existing artifact above).</div>
         </div>
         <div id="gitSourcePane" class="d-none">
           <div class="row g-2">
@@ -137,6 +141,70 @@
 let activeSource = "zip_upload";
 let uploadedArtifactId = null;
 let catalogData = null;
+let existingArtifactsMap = new Map();
+
+function applyArtifactToWizard(art) {
+  uploadedArtifactId = art.id;
+  const details = art.detection_details || {};
+  const det = details.detection || {};
+  const stats = details.file_stats || {};
+  const stages = details.pipeline_stages || [];
+  const appNameInput = document.getElementById("wAppName");
+  if (!appNameInput.value.trim()) {
+    const cleanSlug = (art.original_filename || "my-app")
+      .replace(/\.zip$/i, "")
+      .replace(/[^a-zA-Z0-9_-]+/g, "-")
+      .replace(/^[^a-zA-Z0-9]+|[-_]+$/g, "")
+      .slice(0, 40) || "my-app";
+    appNameInput.value = cleanSlug.length >= 2 ? cleanSlug : `${cleanSlug}-app`;
+  }
+  const pruneNote = stats.pruned_entry_count > 0
+    ? ` · Auto-cleaned ${stats.pruned_entry_count} entries from ${(stats.pruned_folders || []).join(", ")}`
+    : "";
+  const s3WarnHtml = details.s3_warning
+    ? `<div class="alert alert-warning py-1 px-2 mt-1 mb-0 small"><i class="bi bi-exclamation-triangle-fill me-1"></i>Staged locally: ${DeployEase.escapeHtml(details.s3_warning)}. Attach S3/EC2 permissions to your AWS IAM user before deploying.</div>`
+    : "";
+  document.getElementById("wUploadInfo").innerHTML = `<span class="text-success fw-semibold">Selected artifact #${art.id}: ${DeployEase.escapeHtml(art.original_filename)} (${(art.file_size_bytes/1024).toFixed(1)} KB, ${stats.source_file_count || details.entry_count || 0} source files${DeployEase.escapeHtml(pruneNote)}) — Clean &amp; Valid</span>${s3WarnHtml}`;
+  if (det.detected_type || art.detected_app_type) {
+    const appType = det.detected_type || art.detected_app_type;
+    document.getElementById("wAppType").value = appType;
+    if (det.suggested_web_server) document.getElementById("wWebServer").value = det.suggested_web_server;
+    if (det.suggested_entry_point) document.getElementById("wEntryPoint").value = det.suggested_entry_point;
+    if (det.suggested_port) document.getElementById("wPort").value = det.suggested_port;
+    document.getElementById("wDetectBadge").className = "badge bg-success";
+    document.getElementById("wDetectBadge").textContent = `Detected: ${appType}`;
+  } else {
+    document.getElementById("wDetectBadge").className = "badge bg-warning text-dark";
+    document.getElementById("wDetectBadge").textContent = "Selection Required";
+  }
+  document.getElementById("wDetectMessage").textContent = det.message || "";
+  const stageBox = document.getElementById("wPipelineStages");
+  if (stages.length) {
+    stageBox.classList.remove("d-none");
+    stageBox.innerHTML = `<div class="fw-semibold mb-1">Auto-Discovered AWS Deployment Stages (${stages.length}):</div>` +
+      stages.map((s, idx) => `<span class="badge text-bg-light border me-1 mb-1">${idx + 1}. ${DeployEase.escapeHtml(s.stage)}: ${DeployEase.escapeHtml(s.label)}</span>`).join("");
+  }
+  const existingSel = document.getElementById("wExistingArtifact");
+  if (existingSel && existingArtifactsMap.has(String(art.id))) {
+    existingSel.value = String(art.id);
+  }
+}
+
+async function loadExistingArtifacts() {
+  try {
+    const res = await DeployEase.api("/api/v1/artifacts");
+    const list = res.data.artifacts || [];
+    existingArtifactsMap = new Map(list.map(a => [String(a.id), a]));
+    const sel = document.getElementById("wExistingArtifact");
+    sel.innerHTML = `<option value="">-- Select previously uploaded ZIP (${list.length} available) --</option>` +
+      list.map(a => `<option value="${a.id}">#${a.id} · ${DeployEase.escapeHtml(a.original_filename)} (${(a.file_size_bytes/1024).toFixed(1)} KB, ${DeployEase.escapeHtml(a.detected_app_type || "manual")})</option>`).join("");
+    const qpArt = new URLSearchParams(window.location.search).get("artifact_id");
+    if (qpArt && existingArtifactsMap.has(String(qpArt))) {
+      applyArtifactToWizard(existingArtifactsMap.get(String(qpArt)));
+      await evaluateSummary();
+    }
+  } catch (err) { /* Non-fatal if artifacts list empty */ }
+}
 
 async function refreshCatalog(region = "ap-south-1") {
   const [catRes, acctRes] = await Promise.all([
@@ -251,74 +319,66 @@ document.getElementById("wSsh").addEventListener("change", (e) => {
   document.getElementById(id).addEventListener("change", evaluateSummary);
 });
 
-document.getElementById("wUploadBtn").addEventListener("click", () => {
-  const file = document.getElementById("wZipFile").files[0];
-  if (!file) return DeployEase.toast("Select a ZIP file first.", "warning");
-  const fd = new FormData();
-  fd.append("file", file);
-  const selectedAcct = document.getElementById("wAwsAcct").value;
-  if (selectedAcct) fd.append("aws_account_record_id", selectedAcct);
-  const xhr = new XMLHttpRequest();
-  xhr.open("POST", "/api/v1/artifacts/upload", true);
-  const csrf = document.querySelector('meta[name="csrf-token"]')?.getAttribute("content");
-  if (csrf) xhr.setRequestHeader("X-CSRFToken", csrf);
-  document.getElementById("wProgWrap").classList.remove("d-none");
-  xhr.upload.onprogress = (ev) => {
-    if (ev.lengthComputable) {
-      const pct = Math.round((ev.loaded / ev.total) * 100);
-      document.getElementById("wProgBar").style.width = `${pct}%`;
-      document.getElementById("wProgBar").textContent = `${pct}%`;
-    }
-  };
-  xhr.onload = () => {
-    const r = JSON.parse(xhr.responseText || "{}");
-    if (xhr.status >= 200 && xhr.status < 300) {
-      const art = r.data.artifact;
-      uploadedArtifactId = art.id;
-      const details = art.detection_details || {};
-      const det = details.detection || {};
-      const stats = details.file_stats || {};
-      const stages = details.pipeline_stages || [];
-      const appNameInput = document.getElementById("wAppName");
-      if (!appNameInput.value.trim()) {
-        const cleanSlug = (art.original_filename || "my-app")
-          .replace(/\.zip$/i, "")
-          .replace(/[^a-zA-Z0-9_-]+/g, "-")
-          .replace(/^[^a-zA-Z0-9]+|[-_]+$/g, "")
-          .slice(0, 40) || "my-app";
-        appNameInput.value = cleanSlug.length >= 2 ? cleanSlug : `${cleanSlug}-app`;
+function uploadSelectedZip() {
+  return new Promise((resolve, reject) => {
+    const file = document.getElementById("wZipFile").files[0];
+    if (!file) return reject(new Error("Select a ZIP file first or choose a previously uploaded artifact."));
+    const fd = new FormData();
+    fd.append("file", file);
+    const selectedAcct = document.getElementById("wAwsAcct").value;
+    if (selectedAcct) fd.append("aws_account_record_id", selectedAcct);
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/v1/artifacts/upload", true);
+    const csrf = document.querySelector('meta[name="csrf-token"]')?.getAttribute("content");
+    if (csrf) xhr.setRequestHeader("X-CSRFToken", csrf);
+    document.getElementById("wProgWrap").classList.remove("d-none");
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable) {
+        const pct = Math.round((ev.loaded / ev.total) * 100);
+        document.getElementById("wProgBar").style.width = `${pct}%`;
+        document.getElementById("wProgBar").textContent = `${pct}%`;
       }
-      const pruneNote = stats.pruned_entry_count > 0
-        ? ` · Auto-cleaned ${stats.pruned_entry_count} entries from ${(stats.pruned_folders || []).join(", ")}`
-        : "";
-      const s3WarnHtml = details.s3_warning
-        ? `<div class="alert alert-warning py-1 px-2 mt-1 mb-0 small"><i class="bi bi-exclamation-triangle-fill me-1"></i>Staged locally: ${DeployEase.escapeHtml(details.s3_warning)}. Attach S3/EC2 permissions to your AWS IAM user before deploying.</div>`
-        : "";
-      document.getElementById("wUploadInfo").innerHTML = `<span class="text-success fw-semibold">Uploaded ${DeployEase.escapeHtml(art.original_filename)} (${(art.file_size_bytes/1024).toFixed(1)} KB, ${stats.source_file_count || details.entry_count || 0} source files${DeployEase.escapeHtml(pruneNote)}) — Clean &amp; Valid</span>${s3WarnHtml}`;
-      if (det.detected_type) {
-        document.getElementById("wAppType").value = det.detected_type;
-        document.getElementById("wWebServer").value = det.suggested_web_server || "nginx";
-        document.getElementById("wEntryPoint").value = det.suggested_entry_point || "";
-        document.getElementById("wPort").value = det.suggested_port || 80;
-        document.getElementById("wDetectBadge").className = "badge bg-success";
-        document.getElementById("wDetectBadge").textContent = `Detected: ${det.detected_type}`;
+    };
+    xhr.onload = async () => {
+      const r = JSON.parse(xhr.responseText || "{}");
+      if (xhr.status >= 200 && xhr.status < 300) {
+        const art = r.data.artifact;
+        await loadExistingArtifacts();
+        applyArtifactToWizard(art);
+        await evaluateSummary();
+        resolve(art);
       } else {
-        document.getElementById("wDetectBadge").className = "badge bg-warning text-dark";
-        document.getElementById("wDetectBadge").textContent = "Selection Required";
+        const msg = r?.error?.message || "Upload failed.";
+        DeployEase.toast(msg, "error");
+        reject(new Error(msg));
       }
-      document.getElementById("wDetectMessage").textContent = det.message || "";
-      const stageBox = document.getElementById("wPipelineStages");
-      if (stages.length) {
-        stageBox.classList.remove("d-none");
-        stageBox.innerHTML = `<div class="fw-semibold mb-1">Auto-Discovered AWS Deployment Stages (${stages.length}):</div>` +
-          stages.map((s, idx) => `<span class="badge text-bg-light border me-1 mb-1">${idx + 1}. ${DeployEase.escapeHtml(s.stage)}: ${DeployEase.escapeHtml(s.label)}</span>`).join("");
-      }
-      evaluateSummary();
-    } else {
-      DeployEase.toast(r?.error?.message || "Upload failed.", "error");
-    }
-  };
-  xhr.send(fd);
+    };
+    xhr.onerror = () => reject(new Error("Network error during ZIP upload."));
+    xhr.send(fd);
+  });
+}
+
+document.getElementById("wZipFile").addEventListener("change", () => {
+  uploadedArtifactId = null;
+  const sel = document.getElementById("wExistingArtifact");
+  if (sel) sel.value = "";
+});
+
+document.getElementById("wExistingArtifact").addEventListener("change", async (e) => {
+  const val = e.target.value;
+  if (!val) {
+    uploadedArtifactId = null;
+    return;
+  }
+  const art = existingArtifactsMap.get(String(val));
+  if (art) {
+    applyArtifactToWizard(art);
+    await evaluateSummary();
+  }
+});
+
+document.getElementById("wUploadBtn").addEventListener("click", () => {
+  uploadSelectedZip().catch(() => {});
 });
 
 document.getElementById("wDetectGitBtn").addEventListener("click", async () => {
@@ -345,6 +405,12 @@ document.getElementById("wDeployBtn").addEventListener("click", async () => {
   const customPorts = document.getElementById("wCustomPorts").value
     .split(",").map(s => parseInt(s.trim(), 10)).filter(n => !isNaN(n));
   try {
+    if (activeSource === "zip_upload" && !uploadedArtifactId) {
+      const selectedFile = document.getElementById("wZipFile").files[0];
+      if (selectedFile) {
+        await uploadSelectedZip();
+      }
+    }
     const acctVal = document.getElementById("wAwsAcct").value;
     const res = await DeployEase.api("/api/v1/infrastructure/deploy-wizard", {
       method: "POST",
@@ -389,7 +455,7 @@ document.getElementById("wDeployBtn").addEventListener("click", async () => {
 
 document.addEventListener("DOMContentLoaded", async () => {
   const qpRegion = new URLSearchParams(window.location.search).get("region") || "ap-south-1";
-  await refreshCatalog(qpRegion);
+  await Promise.all([refreshCatalog(qpRegion), loadExistingArtifacts()]);
   await evaluateSummary();
 });
 </script>

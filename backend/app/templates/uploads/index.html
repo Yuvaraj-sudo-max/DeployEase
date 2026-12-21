@@ -34,7 +34,7 @@
       <h2 class="h6 fw-bold mb-3">Uploaded Artifacts</h2>
       <div class="table-responsive">
         <table class="table table-sm align-middle mb-0">
-          <thead><tr><th>Filename</th><th>Size</th><th>Scan / Validation</th><th>Storage</th><th>Created</th></tr></thead>
+          <thead><tr><th>Filename</th><th>Size</th><th>Scan / Validation</th><th>Storage</th><th>Created</th><th>Action</th></tr></thead>
           <tbody id="artifactsBody"></tbody>
         </table>
       </div>
@@ -66,7 +66,8 @@ async function loadArtifacts() {
         <td>${DeployEase.statusBadge(a.scan_status === "clean" ? "PASSED" : "FAILED")} ${DeployEase.statusBadge(a.validation_status === "valid" ? "SUCCESS" : "FAILED")}</td>
         <td class="small"><code>${DeployEase.escapeHtml(a.s3_bucket || "local")}</code></td>
         <td class="small">${DeployEase.formatDate(a.created_at)}</td>
-      </tr>`).join("") : `<tr><td colspan="5" class="text-center text-muted py-4">No ZIP artifacts uploaded yet.</td></tr>`;
+        <td><a class="btn btn-sm btn-outline-primary" href="/deploy/new?artifact_id=${a.id}">Deploy</a></td>
+      </tr>`).join("") : `<tr><td colspan="6" class="text-center text-muted py-4">No ZIP artifacts uploaded yet.</td></tr>`;
   } catch (err) { DeployEase.toast(err.message, "error"); }
 }
 
